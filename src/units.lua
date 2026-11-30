@@ -79,13 +79,6 @@ function Units.syncDerived(u)
   return u
 end
 
-local function classValue(c, tier, key)
-  if c and tier >= 2 and c.tier2 and c.tier2[key] ~= nil then
-    return c.tier2[key]
-  end
-  return c and c[key] or nil
-end
-
 function Units.computeStats(u)
   local symbol = u and u.symbol
   local def = symbol and Symbols.byId[symbol]
@@ -114,46 +107,30 @@ function Units.computeStats(u)
   end
   local tauntRadius, slamEvery, multiShot, pierceMul = 0, 0, 1, 1
   local slowMul, slowTime, chargeEvery, lifesteal = 1, 0, (symbol == "cavalry" and 3) or 0, 0
+  local reflect, guardRadius, guardMul, healAlly = 0, 0, 1, 0
 
-  local classTier = u.classTier or 0
   local c = u.classId and Symbols.classes[u.classId]
   if c then
     hp = hp * (c.hpMul or 1)
     atk = atk * (c.atkMul or 1)
-    local periodMul = classValue(c, classTier, "periodMul")
-    if periodMul then period = def.period * periodMul end
-    local rangeAdd = classValue(c, classTier, "rangeAdd")
-    if rangeAdd then range = range + rangeAdd end
-    local classAoe = classValue(c, classTier, "aoe")
-    if classAoe then aoe = classAoe end
-    local speedMul = classValue(c, classTier, "speedMul")
-    if speedMul then speed = (def.speed or 80) * speedMul end
-    local ar = classValue(c, classTier, "auraRadius")
-    if ar then auraRadius = ar end
-    local amul = classValue(c, classTier, "auraMul")
-    if amul then auraMul = amul end
-    local taunt = classValue(c, classTier, "tauntRadius")
-    if taunt then tauntRadius = taunt end
-    local slam = classValue(c, classTier, "slamEvery")
-    if slam then slamEvery = slam end
-    local shots = classValue(c, classTier, "multiShot")
-    if shots then multiShot = shots end
-    local pierce = classValue(c, classTier, "pierceMul")
-    if pierce then pierceMul = pierce end
-    local slow = classValue(c, classTier, "slowMul")
-    if slow then slowMul = slow end
-    local slowT = classValue(c, classTier, "slowTime")
-    if slowT then slowTime = slowT end
-    local charge = classValue(c, classTier, "chargeEvery")
-    if charge then chargeEvery = charge end
-    local steal = classValue(c, classTier, "lifesteal")
-    if steal then lifesteal = steal end
-    if classTier >= 2 then
-      local extra = Symbols.classTier2
-      hp = hp * (extra.hpMul or 1)
-      atk = atk * (extra.atkMul or 1)
-      scale = scale * (extra.scale or 1)
-    end
+    if c.periodMul then period = def.period * c.periodMul end
+    if c.rangeAdd then range = range + c.rangeAdd end
+    if c.aoe then aoe = c.aoe end
+    if c.speedMul then speed = (def.speed or 80) * c.speedMul end
+    if c.auraRadius then auraRadius = c.auraRadius end
+    if c.auraMul then auraMul = c.auraMul end
+    if c.tauntRadius then tauntRadius = c.tauntRadius end
+    if c.slamEvery then slamEvery = c.slamEvery end
+    if c.multiShot then multiShot = c.multiShot end
+    if c.pierceMul then pierceMul = c.pierceMul end
+    if c.slowMul then slowMul = c.slowMul end
+    if c.slowTime then slowTime = c.slowTime end
+    if c.chargeEvery then chargeEvery = c.chargeEvery end
+    if c.lifesteal then lifesteal = c.lifesteal end
+    if c.reflect then reflect = c.reflect end
+    if c.guardRadius then guardRadius = c.guardRadius end
+    if c.guardMul then guardMul = c.guardMul end
+    if c.healAlly then healAlly = c.healAlly end
   end
 
   local awakenTier = u.awakenTier or 0
@@ -193,6 +170,10 @@ function Units.computeStats(u)
     slowTime = slowTime,
     chargeEvery = chargeEvery,
     lifesteal = lifesteal,
+    reflect = reflect,
+    guardRadius = guardRadius,
+    guardMul = guardMul,
+    healAlly = healAlly,
     color = def.color,
   }
 end
@@ -230,6 +211,10 @@ function Units.applyStats(u, opts)
   u.slowTime = s.slowTime
   u.chargeEvery = s.chargeEvery
   u.lifesteal = s.lifesteal
+  u.reflect = s.reflect
+  u.guardRadius = s.guardRadius
+  u.guardMul = s.guardMul
+  u.healAlly = s.healAlly
   u.color = s.color
   u.name = Units.displayName(u)
   u.sprite = Units.spriteOf(u)
@@ -255,7 +240,9 @@ function Units.newRecord(symbol, opts)
     awakenTier = opts.awakened and 1 or 0
   end
   local classId = opts.classId
-  if (classTier or 0) >= 1 and not classId then
+  if classId and Symbols.classes[classId] and opts.classTier == nil then
+    classTier = Symbols.classes[classId].tier or 1
+  elseif (classTier or 0) >= 1 and not classId then
     local c = Symbols.classBySymbol[symbol]
     if c then classId = c.id end
   end
@@ -318,11 +305,24 @@ function Units.canClassChange(u)
   return u
     and (u.level or 1) >= Symbols.gates.class1
     and (u.classTier or 0) < 1
-    and Symbols.classBySymbol[u.symbol] ~= nil
+    and Symbols.tier1BySymbol[u.symbol] ~= nil
 end
 
 function Units.canSecondClass(u)
-  return u and (u.level or 1) >= Symbols.gates.class2 and (u.classTier or 0) == 1 and u.classId ~= nil
+  if not u or (u.level or 1) < Symbols.gates.class2 then return false end
+  if (u.classTier or 0) ~= 1 or not u.classId then return false end
+  local kids = Symbols.tier2ByParent[u.classId]
+  return kids ~= nil and #kids > 0
+end
+
+function Units.classOptions(u)
+  if Units.canClassChange(u) then
+    return Symbols.tier1BySymbol[u.symbol] or {}
+  end
+  if Units.canSecondClass(u) then
+    return Symbols.tier2ByParent[u.classId] or {}
+  end
+  return {}
 end
 
 function Units.nextAwakenLevel(u)
@@ -335,31 +335,48 @@ function Units.canAwaken(u)
   return need ~= nil and u and (u.level or 1) >= need
 end
 
-function Units.classChange(u)
-  local c = u and Symbols.classBySymbol[u.symbol]
-  if not c then return nil, "该单位无法转职" end
-  if not Units.canClassChange(u) then
-    if (u.classTier or 0) >= 1 then return nil, "已经转职" end
-    return nil, "需要 " .. Symbols.gates.class1 .. " 级才能转职"
+function Units.applyClass(u, classId)
+  local c = classId and Symbols.classes[classId]
+  if not u or not c or c.symbol ~= u.symbol then
+    return nil, "无法转职"
+  end
+  if c.tier == 1 then
+    if not Units.canClassChange(u) then
+      if (u.classTier or 0) >= 1 then return nil, "已经转职" end
+      return nil, "需要 " .. Symbols.gates.class1 .. " 级才能转职"
+    end
+  elseif c.tier == 2 then
+    if not Units.canSecondClass(u) then
+      if (u.classTier or 0) >= 2 then return nil, "已经二次转职" end
+      if (u.classTier or 0) < 1 then return nil, "需要先完成第一次转职" end
+      return nil, "需要 " .. Symbols.gates.class2 .. " 级才能二次转职"
+    end
+    if c.parent ~= u.classId then
+      return nil, "这个进阶不属于当前职业"
+    end
+  else
+    return nil, "无法转职"
   end
   u.classId = c.id
-  u.classTier = 1
+  u.classTier = c.tier
   Units.applyStats(u, { fill = true })
   return c
 end
 
-function Units.secondClass(u)
-  if not u then return nil, "无法转职" end
-  local c = u.classId and Symbols.classes[u.classId]
-  if not c then return nil, "需要先完成第一次转职" end
-  if not Units.canSecondClass(u) then
-    if (u.classTier or 0) >= 2 then return nil, "已经二次转职" end
-    if (u.classTier or 0) < 1 then return nil, "需要先完成第一次转职" end
-    return nil, "需要 " .. Symbols.gates.class2 .. " 级才能二次转职"
+function Units.classChange(u, classId)
+  local c = classId and Symbols.classes[classId]
+  if not c or c.tier ~= 1 then
+    return nil, "请选择第一次转职"
   end
-  u.classTier = 2
-  Units.applyStats(u, { fill = true })
-  return c
+  return Units.applyClass(u, classId)
+end
+
+function Units.secondClass(u, classId)
+  local c = classId and Symbols.classes[classId]
+  if not c or c.tier ~= 2 then
+    return nil, "请选择二次转职"
+  end
+  return Units.applyClass(u, classId)
 end
 
 function Units.awaken(u)
@@ -401,21 +418,20 @@ function Units.skillLines(u)
     u.level or 1
   )
   local gates = Symbols.gates
-  local c = (u.classId and Symbols.classes[u.classId]) or Units.classForSymbol(u.symbol)
+  local c = u.classId and Symbols.classes[u.classId]
   if (u.classTier or 0) >= 2 and c then
-    local hint = (c.tier2 and c.tier2.hint) or c.hint or c.role or ""
-    lines[#lines + 1] = "二次转职「" .. c.name .. "」：" .. hint
+    lines[#lines + 1] = "二次转职「" .. c.name .. "」：" .. (c.hint or c.role or "")
   elseif (u.classTier or 0) >= 1 and c then
     lines[#lines + 1] = "转职「" .. c.name .. "」：" .. (c.hint or c.role or "")
-    if (u.level or 1) >= gates.class2 then
-      lines[#lines + 1] = "已到 " .. gates.class2 .. " 级，可以二次转职，强化当前技能"
+    if Units.canSecondClass(u) then
+      lines[#lines + 1] = "已到 " .. gates.class2 .. " 级，请选择二次转职"
     else
-      lines[#lines + 1] = gates.class2 .. " 级可二次转职，强化当前技能"
+      lines[#lines + 1] = gates.class2 .. " 级可再选择一次转职"
     end
-  elseif Units.canClassChange(u) and c then
-    lines[#lines + 1] = "已到 " .. gates.class1 .. " 级，可转职为「" .. c.name .. "」"
-  elseif c and (u.level or 1) < gates.class1 then
-    lines[#lines + 1] = gates.class1 .. " 级可转职为「" .. c.name .. "」"
+  elseif Units.canClassChange(u) then
+    lines[#lines + 1] = "已到 " .. gates.class1 .. " 级，请选择转职"
+  else
+    lines[#lines + 1] = gates.class1 .. " 级可选一次转职，" .. gates.class2 .. " 级再选一次"
   end
   local awakenTier = u.awakenTier or 0
   if awakenTier >= 3 then
@@ -459,6 +475,18 @@ function Units.skillLines(u)
   if (u.lifesteal or 0) > 0 then
     lines[#lines + 1] = string.format("攻击吸取生命（%d%%）", math.floor(u.lifesteal * 100 + 0.5))
   end
+  if (u.reflect or 0) > 0 then
+    lines[#lines + 1] = string.format("受击反伤（%d%%）", math.floor(u.reflect * 100 + 0.5))
+  end
+  if (u.guardRadius or 0) > 0 then
+    lines[#lines + 1] = string.format(
+      "护卫：附近友军受到的伤害降到 %d%%",
+      math.floor((u.guardMul or 1) * 100 + 0.5)
+    )
+  end
+  if (u.healAlly or 0) > 0 then
+    lines[#lines + 1] = "攻击时治疗附近受伤最重的友军"
+  end
   -- Deduplicate identical lines (hint may already mention a skill).
   local seen, out = {}, {}
   for _, line in ipairs(lines) do
@@ -473,26 +501,31 @@ end
 function Units.codexEntries()
   local entries = {}
   for _, def in ipairs(Symbols.list) do
-    local c = Symbols.classBySymbol[def.id]
+    local t1 = Symbols.tier1BySymbol[def.id] or {}
+    local names = {}
+    for _, c in ipairs(t1) do
+      names[#names + 1] = c.name
+    end
     local e = {
       id = def.id,
       name = def.name,
       role = def.role,
       hint = def.hint,
       rarityName = def.rarityName,
-      className = c and c.name or nil,
-      classRole = c and c.role or nil,
-      classHint = c and c.hint or nil,
+      className = (#names > 0) and table.concat(names, " / ") or nil,
+      classRole = t1[1] and t1[1].role or nil,
+      classHint = t1[1] and t1[1].hint or nil,
       sprite = def.id,
-      classSprite = c and c.sprite or def.id,
+      classSprite = t1[1] and t1[1].sprite or def.id,
+      classSprite2 = t1[2] and t1[2].sprite or nil,
+      options = t1,
     }
     e.star1 = "吸收相同单位或小丑来升级。" .. (def.hint or def.role)
-    e.star2 = Symbols.gates.class1 .. " 级：第一次转职。"
-    e.star3 = Symbols.gates.class2 .. " 级：第二次转职，强化当前技能。"
-    if c then
-      local second = (c.tier2 and c.tier2.hint) or "强化当前技能"
-      e.classPath = Symbols.gates.class1 .. " 级转职「" .. c.name .. "」：" .. (c.hint or c.role)
-        .. "  " .. Symbols.gates.class2 .. " 级" .. second
+    e.star2 = Symbols.gates.class1 .. " 级：从两个职业里选一个。"
+    e.star3 = Symbols.gates.class2 .. " 级：按所选职业再选一次进阶。"
+    if #names > 0 then
+      e.classPath = Symbols.gates.class1 .. " 级可选「" .. table.concat(names, "」或「") .. "」。"
+        .. Symbols.gates.class2 .. " 级按所选职业再选一次进阶。"
     else
       e.classPath = "该兵种没有转职。"
     end

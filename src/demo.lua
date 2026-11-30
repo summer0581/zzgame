@@ -67,6 +67,10 @@ function Demo.detect(argv)
       Demo.fullscreenShot = true
       return true
     end
+    if a == "--shots-v060" then
+      Demo.shotsV060 = true
+      return true
+    end
   end
   return false
 end
@@ -193,6 +197,10 @@ function Demo.start()
   if Demo.selftest then
     Demo.state = "selftest"
     print("[demo] running selftest")
+  elseif Demo.shotsV060 then
+    Demo.state = "v060_class6"
+    Demo.t = 0
+    print("[demo] capturing v0.6.0 shots")
   elseif Demo.fullscreenShot then
     Demo.state = "fullscreen_shot"
     seedRecruit()
@@ -210,19 +218,24 @@ end
 
 local function writeShotFile(imageData, name)
   imageData:encode("png", name)
-  local dest = "/workspace/slot-prototype/screenshots/" .. name
-  local ok, err = pcall(function()
-    local fd = imageData:encode("png")
-    local bytes = fd:getString()
+  local dests = {
+    "/workspace/slot-prototype/screenshots/" .. name,
+    "/agent/repos/zzgame/screenshots/" .. name,
+  }
+  local fd = imageData:encode("png")
+  local bytes = fd:getString()
+  local wrote = false
+  for _, dest in ipairs(dests) do
     local f = io.open(dest, "wb")
-    if not f then error("cannot open " .. dest) end
-    f:write(bytes)
-    f:close()
-  end)
-  if ok then
-    print("[demo] wrote " .. dest)
-  else
-    print("[demo] could not copy " .. name .. " to project screenshots: " .. tostring(err))
+    if f then
+      f:write(bytes)
+      f:close()
+      print("[demo] wrote " .. dest)
+      wrote = true
+    end
+  end
+  if not wrote then
+    print("[demo] could not copy " .. name .. " outside the save directory")
   end
 end
 
@@ -342,7 +355,10 @@ local function makeShotEnemy(spec, x, y)
     slowMul = 1,
     melee = true,
     range = 50,
-    sprite = (spec.kind == "brute" and "brute") or spec.kind,
+    sprite = spec.sprite or ((spec.kind == "brute" and "brute") or spec.kind),
+    visualScale = spec.scale or 1,
+    rank = spec.rank,
+    splash = spec.splash or 0,
   }
 end
 
@@ -415,9 +431,23 @@ local function runSelftest()
     else
       ok("5 级不能转职")
     end
-    local c = Game.tryClassChange(keep)
-    if not c or keep.classId ~= "bastion" or keep.classTier ~= 1 then
-      fail("class-change at level 6 failed")
+    local opts = Units.classOptions(keep)
+    if #opts < 2 then
+      fail("level 6 should offer at least 2 classes, got " .. tostring(#opts))
+    else
+      local sprites = {}
+      for _, c in ipairs(opts) do sprites[c.sprite or c.id] = true end
+      local n = 0
+      for _ in pairs(sprites) do n = n + 1 end
+      if n < 2 then
+        fail("level 6 class options share a sprite")
+      else
+        ok("6 级盾有 " .. #opts .. " 个不同外形的职业")
+      end
+    end
+    local c = Game.tryClassChange(keep, "bastion")
+    if not c or keep.classId ~= "bastion" or keep.classTier ~= 1 or keep.sprite == "shield" then
+      fail("class-change at level 6 failed, sprite=" .. tostring(keep.sprite))
     else
       ok("6 级盾 → 壁垒卫士")
     end
@@ -435,11 +465,21 @@ local function runSelftest()
     else
       ok("6 级 + 8×1 级 → 14 级")
     end
-    local c2 = Game.trySecondClass(keep)
-    if not c2 or keep.classTier ~= 2 or (keep.tauntRadius or 0) < 150 then
-      fail("second class failed, tier=" .. tostring(keep.classTier) .. " taunt=" .. tostring(keep.tauntRadius))
+    local opts2 = Units.classOptions(keep)
+    if #opts2 < 2 then
+      fail("level 14 should offer at least 2 second classes, got " .. tostring(#opts2))
     else
-      ok("14 级二次转职，嘲讽范围扩大")
+      ok("14 级有 " .. #opts2 .. " 个二次转职")
+    end
+    local beforeSprite = keep.sprite
+    local c2 = Game.trySecondClass(keep, "gate")
+    if not c2 or keep.classId ~= "gate" or keep.classTier ~= 2 or (keep.tauntRadius or 0) < 150 or keep.sprite == beforeSprite then
+      fail("second class failed, tier=" .. tostring(keep.classTier)
+        .. " id=" .. tostring(keep.classId)
+        .. " taunt=" .. tostring(keep.tauntRadius)
+        .. " sprite=" .. tostring(keep.sprite))
+    else
+      ok("14 级二次转职为城门统领，嘲讽范围扩大，外形改变")
     end
     keep.level = 30
     Units.applyStats(keep, { fill = true })
@@ -650,20 +690,130 @@ local function runSelftest()
     else
       local names = {}
       for _, e in ipairs(entries) do names[e.name] = e end
-      if not (names["盾"] and names["骑兵"] and names["小丑"] and names["盾"].className == "壁垒卫士") then
-        fail("图鉴 missing expected types or class names")
-      elseif not (names["骑兵"].className == "开路先锋" and (names["骑兵"].awakenPath or ""):find("30", 1, true) and (names["骑兵"].awakenPath or ""):find("90", 1, true)) then
-        fail("图鉴 cavalry path incomplete")
+      local shieldPath = names["盾"] and (names["盾"].className or "") or ""
+      local cavPath = names["骑兵"] and (names["骑兵"].className or "") or ""
+      if not (names["盾"] and names["骑兵"] and names["小丑"]
+          and shieldPath:find("壁垒卫士", 1, true) and shieldPath:find("棘甲卫", 1, true)) then
+        fail("图鉴 missing expected types or class choices: " .. shieldPath)
+      elseif not (cavPath:find("开路先锋", 1, true) and cavPath:find("重锤骑", 1, true)
+          and (names["骑兵"].awakenPath or ""):find("30", 1, true)
+          and (names["骑兵"].awakenPath or ""):find("90", 1, true)) then
+        fail("图鉴 cavalry path incomplete: " .. cavPath)
       else
-        ok("图鉴 lists all 7 types with class-change and awaken paths")
+        ok("图鉴 lists all 7 types with class choices and awaken paths")
       end
     end
   end
 
-  if Version.string ~= "0.5.0" then
-    fail("version should be 0.5.0, got " .. tostring(Version.string))
+  if Version.string ~= "0.6.0" then
+    fail("version should be 0.6.0, got " .. tostring(Version.string))
   else
-    ok("version string is 0.5.0")
+    ok("version string is 0.6.0")
+  end
+
+  do
+    local Stage = require "src.stage"
+    if Stage.kind(6) ~= "mini" or Stage.kind(10) ~= "boss" or Stage.kind(5) ~= "normal" then
+      fail("stage kinds wrong: 6=" .. tostring(Stage.kind(6)) .. " 10=" .. tostring(Stage.kind(10)))
+    elseif Stage.number(10) ~= 1 or Stage.number(11) ~= 2 or Stage.wave(11) ~= 1 or Stage.wave(16) ~= 6 then
+      fail("stage numbering wrong")
+    elseif Stage.kind(16) ~= "mini" or Stage.kind(20) ~= "boss" then
+      fail("stage 2 boss waves wrong")
+    else
+      ok("关卡：每关 10 波，第 6 波精英，第 10 波首领")
+    end
+    local mini = Battle.wavePlan(6)
+    local big = Battle.wavePlan(10)
+    local mini2 = Battle.wavePlan(16)
+    local function hasRank(plan, rank)
+      for _, spec in ipairs(plan.list) do
+        if spec.rank == rank then return spec end
+      end
+      return nil
+    end
+    local m = hasRank(mini, "mini")
+    local b = hasRank(big, "boss")
+    local m2 = hasRank(mini2, "mini")
+    if not m or m.kind ~= "miniboss" or m.sprite ~= "miniboss" then
+      fail("wave 6 should spawn a miniboss")
+    elseif not b or b.kind ~= "boss" or b.sprite ~= "boss" then
+      fail("wave 10 should spawn a big boss")
+    elseif not m2 or m2.hp <= m.hp then
+      fail("stage 2 miniboss should be tougher than stage 1")
+    else
+      local bad
+      for _, spec in ipairs(mini.list) do
+        if spec.leak ~= 1 then bad = true end
+      end
+      for _, spec in ipairs(big.list) do
+        if spec.leak ~= 1 then bad = true end
+      end
+      if bad then
+        fail("boss waves must still leak 1 life each")
+      else
+        ok("精英与首领入场，漏线仍扣 1 点，下一关更强")
+      end
+    end
+    if not Stage.coreWave(3) or not Stage.coreWave(6) or not Stage.coreWave(9) or Stage.coreWave(10) then
+      fail("core waves should be 3, 6 and 9")
+    else
+      ok("核心出现在第 3、6、9 波之后")
+    end
+  end
+
+  do
+    local Symbols = require "src.symbols"
+    Game.reset()
+    Game.mode = "victory"
+    Game.wave = 3
+    if not Game.nextWave() or Game.mode ~= "corepick" or #(Game.coreOffer or {}) ~= 3 or Game.wave ~= 4 then
+      fail("winning wave 3 should open a 3-core pick, mode=" .. tostring(Game.mode))
+    else
+      local picked = Game.coreOffer[1]
+      if not Game.pickCore(picked) or Game.mode ~= "recruit" then
+        fail("picking a core should return to recruit")
+      elseif picked ~= "goldbag" and not Game.cores[picked] then
+        fail("picked core was not recorded: " .. tostring(picked))
+      else
+        ok("第 3 波后三选一核心")
+      end
+    end
+    Game.cores = { magnet = true, wildeye = true, purse = true }
+    local magnetOk, wildOk = true, true
+    for _ = 1, 20 do
+      local g = Game.rollGrid()
+      local wild = false
+      for r = 1, 3 do
+        if g[r][1] ~= g[r][2] then magnetOk = false end
+        for c = 1, 3 do
+          if g[r][c] == "joker" then wild = true end
+        end
+      end
+      if not wild then wildOk = false end
+    end
+    if not magnetOk then
+      fail("同列 should copy the left reel into the middle")
+    elseif not wildOk then
+      fail("百搭之眼 should guarantee a joker")
+    else
+      ok("同列与百搭之眼会改变转盘")
+    end
+    local plain = Symbols.byId.shield.payout
+    if Game.linePayout("shield") ~= math.floor(plain * 1.5 + 0.5) then
+      fail("横财 should raise line gold, got " .. tostring(Game.linePayout("shield")))
+    else
+      ok("横财提高中奖金币")
+    end
+    Game.cores.clock = true
+    Game.spinIndex = 2
+    Game.baseCost = 50
+    Game.costStep = 50
+    Game.applyClockDiscount()
+    if Game.currentCost() ~= 75 then
+      fail("倒转时钟 should halve the next cost, got " .. tostring(Game.currentCost()))
+    else
+      ok("倒转时钟使下次消耗减半")
+    end
   end
 
   -- 5c) Base lives, leak damage, and leak-line geometry
@@ -1097,8 +1247,171 @@ function Udist(ax, ay, bx, by)
   return math.sqrt(dx * dx + dy * dy)
 end
 
+local function placeOwned(u, x, y)
+  if not u then return nil end
+  Game.removeFromBench(u)
+  Battle.placeAt(u, x, y)
+  return u
+end
+
+local function setupV060Class6()
+  Game.reset()
+  Game.bench = {}
+  Game.mode = "recruit"
+  Game.phase = "idle"
+  Game.wave = 1
+  Battle.resetRun()
+  Battle.prepare(1)
+  local u = Game.recruit("cavalry", 1, { level = 6 })[1]
+  local x, y = deployPoint(2, 2)
+  placeOwned(u, x, y)
+  Battle.select(u)
+  Game.openClassOffer(u)
+  Game.banners = {}
+  Game.message = "6 级骑兵，请选择转职"
+end
+
+local function setupV060Classed()
+  Game.closeClassOffer()
+  UI.codexOpen = false
+  Game.bench = {}
+  Battle.resetRun()
+  Battle.prepare(1)
+  Game.mode = "recruit"
+  Game.wave = 1
+  local base = Game.recruit("cavalry", 1, { level = 1 })[1]
+  local promoted = Game.recruit("cavalry", 1, { level = 6, classId = "vanguard", classTier = 1 })[1]
+  local x1, y1 = deployPoint(2, 1)
+  local x2, y2 = deployPoint(2, 2)
+  placeOwned(base, x1, y1)
+  placeOwned(promoted, x2, y2)
+  Battle.clearSelect()
+  Game.banners = {}
+  Game.message = "开路先锋的长枪和坐骑轮廓，与 1 级骑兵不同"
+end
+
+local function setupV060Class14()
+  Game.reset()
+  Game.bench = {}
+  Game.mode = "recruit"
+  Game.phase = "idle"
+  Game.wave = 1
+  Battle.resetRun()
+  Battle.prepare(1)
+  local u = Game.recruit("cavalry", 1, { level = 14, classId = "vanguard", classTier = 1 })[1]
+  local x, y = deployPoint(2, 2)
+  placeOwned(u, x, y)
+  Battle.select(u)
+  Game.openClassOffer(u)
+  Game.banners = {}
+  Game.message = "14 级开路先锋，请选择二次转职"
+end
+
+local function setupV060Boss(wave, spec)
+  Game.reset()
+  Game.bench = {}
+  Game.wave = wave
+  Game.mode = "recruit"
+  Game.phase = "idle"
+  Battle.resetRun()
+  local d = T.deploy
+  Game.recruit("shield", 1, { level = 4 })
+  Game.recruit("spear", 1, { level = 4 })
+  Game.recruit("bow", 1, { level = 4 })
+  placeOwned(Game.bench[1], d.x + d.w * 0.72, d.y + d.h * 0.35)
+  placeOwned(Game.bench[1], d.x + d.w * 0.72, d.y + d.h * 0.68)
+  placeOwned(Game.bench[1], d.x + d.w * 0.28, d.y + d.h * 0.5)
+  for _, u in ipairs(Battle.units) do u.speed = 0 end
+  Battle.clearSelect()
+  Game.mode = "battle"
+  Battle.start(wave)
+  Battle.queue = {}
+  Battle.intro = 0
+  Battle.spawnTimer = 10
+  Battle.outcome = nil
+  Battle.running = true
+  local midY = T.arena.y + T.arena.h * 0.55
+  local boss = makeShotEnemy(spec, T.field.x + T.field.w * 0.72, midY)
+  boss.speed = 0
+  local grunt = makeShotEnemy({
+    kind = "creep", name = "小兵", hp = 40, atk = 4, speed = 0, period = 2,
+    color = {0.72, 0.28, 0.26}, leak = 1, slot = 1,
+  }, T.field.x + T.field.w * 0.84, midY - 70)
+  grunt.speed = 0
+  local runner = makeShotEnemy({
+    kind = "runner", name = "突袭者", hp = 30, atk = 4, speed = 0, period = 2,
+    color = {0.92, 0.72, 0.22}, leak = 1, slot = 5,
+  }, T.field.x + T.field.w * 0.84, midY + 80)
+  runner.speed = 0
+  Battle.enemies = { grunt, boss, runner }
+  Battle.spawned = 3
+  Battle.plan = Battle.wavePlan(wave)
+  Game.shake = 0
+  Game.banners = {}
+end
+
+local function updateV060(dt)
+  if Demo.pending then return end
+  Demo.t = Demo.t + dt
+  local s = Demo.state
+  if s == "v060_class6" and Demo.t >= 0.35 then
+    setupV060Class6()
+    Demo.request("v060-class6.png")
+    Demo.state = "v060_classed"
+    Demo.t = 0
+  elseif s == "v060_classed" and Demo.t >= 0.2 then
+    setupV060Classed()
+    Demo.request("v060-classed.png")
+    Demo.state = "v060_class14"
+    Demo.t = 0
+  elseif s == "v060_class14" and Demo.t >= 0.2 then
+    setupV060Class14()
+    Demo.request("v060-class14.png")
+    Demo.state = "v060_mini"
+    Demo.t = 0
+  elseif s == "v060_mini" and Demo.t >= 0.2 then
+    setupV060Boss(6, {
+      kind = "miniboss", sprite = "miniboss", name = "先锋头目",
+      hp = 420, atk = 14, speed = 0, period = 2,
+      color = {0.85, 0.25, 0.2}, leak = 1, slot = 3,
+      rank = "mini", scale = 1,
+    })
+    Demo.request("v060-miniboss.png")
+    Demo.state = "v060_boss"
+    Demo.t = 0
+  elseif s == "v060_boss" and Demo.t >= 0.25 then
+    setupV060Boss(10, {
+      kind = "boss", sprite = "boss", name = "攻城魔王",
+      hp = 980, atk = 22, speed = 0, period = 2,
+      color = {0.7, 0.2, 0.15}, leak = 1, slot = 3,
+      rank = "boss", scale = 1,
+    })
+    Demo.request("v060-boss.png")
+    Demo.state = "v060_cores"
+    Demo.t = 0
+  elseif s == "v060_cores" and Demo.t >= 0.2 then
+    Game.reset()
+    Game.wave = 4
+    Game.gold = 860
+    Game.mode = "recruit"
+    Game.beginCoreOffer({ "goldtooth", "clock", "wildeye" })
+    Game.banners = {}
+    Demo.request("v060-cores.png")
+    Demo.state = "v060_finish"
+    Demo.t = 0
+  elseif s == "v060_finish" and Demo.t >= 0.3 then
+    print("[demo] v0.6.0 shots done")
+    Demo.done = true
+    love.event.quit()
+  end
+end
+
 function Demo.update(dt)
   if not Demo.enabled or Demo.done then return end
+  if Demo.shotsV060 then
+    updateV060(dt)
+    return
+  end
   if Demo.state == "selftest" then
     local okp, err = pcall(runSelftest)
     if not okp then

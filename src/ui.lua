@@ -9,6 +9,7 @@ local Battle = require "src.battle"
 local Units = require "src.units"
 local Sprites = require "src.sprites"
 local Version = require "src.version"
+local Stage   = require "src.stage"
 local utf8    = require "utf8"
 local Updater = require "src.updater"
 
@@ -25,6 +26,9 @@ UI.codexBtn = nil
 UI.codexClose = nil
 UI.statPanel = nil
 UI.statClose = nil
+UI.classHits = {}
+UI.classClose = nil
+UI.coreHits = {}
 
 local function inBtn(name, mx, my)
   local b = T[name]
@@ -92,12 +96,10 @@ local function layoutActions()
     add("unplace", "撤下", 64, "warn")
   end
   if Units.canClassChange(sel) then
-    local c = Units.classForSymbol(sel.symbol)
-    local name = c and c.name or "转职"
-    local label = "转职为 " .. name
+    local label = "选择转职"
     add("class", label, 22 + Fonts.smallB:getWidth(label), "ok")
   elseif Units.canSecondClass(sel) then
-    local label = "二次转职"
+    local label = "选择二次转职"
     add("second", label, 22 + Fonts.smallB:getWidth(label), "ok")
   elseif Units.canAwaken(sel) then
     local names = { "觉醒", "二次觉醒", "三次觉醒" }
@@ -178,6 +180,8 @@ function UI.update(dt)
       UI.hover = "codex"
     elseif UI.codexClose and U.hit(mx, my, UI.codexClose) then
       UI.hover = "codex-close"
+    elseif UI.classClose and U.hit(mx, my, UI.classClose) then
+      UI.hover = "class-close"
     elseif UI.statClose and U.hit(mx, my, UI.statClose) then
       UI.hover = "stat-close"
     elseif UI.statPanel and U.hit(mx, my, UI.statPanel) then
@@ -188,8 +192,14 @@ function UI.update(dt)
       UI.hover = "apply-update"
     elseif Updater.hits.later and U.hit(mx, my, Updater.hits.later) then
       UI.hover = "later-update"
-    elseif Updater.hits.banner and U.hit(mx, my, Updater.hits.banner) then
+      elseif Updater.hits.banner and U.hit(mx, my, Updater.hits.banner) then
       UI.hover = "update-banner"
+    end
+    for _, h in ipairs(UI.classHits) do
+      if U.hit(mx, my, h) then UI.hover = "class-card" end
+    end
+    for _, h in ipairs(UI.coreHits) do
+      if U.hit(mx, my, h) then UI.hover = "core-card" end
     end
   end
   if love.mouse.isDown(1) and UI.hover then
@@ -309,13 +319,16 @@ function UI.drawTopBar()
   if Game.mode == "battle" then phaseName, phaseCol = "守塔", {0.95, 0.45, 0.35, 1} end
   if Game.mode == "victory" then phaseName, phaseCol = "胜利", T.success end
   if Game.mode == "defeat" then phaseName, phaseCol = "失败", T.danger end
-  hudChip(288, 11, 130, "阶段", "第 " .. Game.wave .. " 波 · " .. phaseName, phaseCol)
+  local stageValue = "第 " .. Stage.number(Game.wave) .. " 关  第 " .. Stage.wave(Game.wave) .. " 波"
+  local stageTag = Stage.tag(Game.wave)
+  if stageTag then stageValue = stageValue .. "  " .. stageTag end
+  hudChip(300, 11, 210, "关卡 · " .. phaseName, stageValue, phaseCol)
 
-  hudChip(T.goldAnchor.x, T.goldAnchor.y, 150, "金币", U.formatNum(Game.gold), T.goldLight)
+  hudChip(T.goldAnchor.x, T.goldAnchor.y, 140, "金币", U.formatNum(Game.gold), T.goldLight)
 
   local cost = Game.currentCost()
   local costText = (Game.freeSpins > 0) and "免费" or (U.formatNum(cost) .. " 金币")
-  hudChip(594, 11, 150, "本波转动  " .. Game.spinIndex .. " / " .. Game.maxSpins, "下次消耗  " .. costText, (Game.freeSpins > 0) and T.success or T.cream)
+  hudChip(668, 11, 158, "本波转动  " .. Game.spinIndex .. " / " .. Game.maxSpins, "下次消耗  " .. costText, (Game.freeSpins > 0) and T.success or T.cream)
 
   -- Base lives (7 max). Same pip language as the battlefield header.
   local bx, by, bw = T.hpAnchor.x, 11, 210
@@ -340,35 +353,35 @@ function UI.drawTopBar()
   love.graphics.print(lives, bx + bw - 10 - lw, by + 2)
   Battle.drawLivesPips(bx + 10, by + 22, 16, 10, 4)
 
-  -- Pity + cores
-  local px = 1090
+  -- Pity + cores. 保底 still counts paid spins.
+  local px, pw = 1054, 332
   love.graphics.setColor(0.10, 0.11, 0.16, 0.92)
-  U.rr("fill", px, 11, 294, 40, 8)
+  U.rr("fill", px, 11, pw, 40, 8)
   love.graphics.setColor(0.62, 0.50, 0.22, 0.55)
-  U.rr("line", px, 11, 294, 40, 8)
+  U.rr("line", px, 11, pw, 40, 8)
   love.graphics.setFont(Fonts.tiny)
   love.graphics.setColor(T.muted)
-  love.graphics.print("保底 " .. Game.pity .. " 次", px + 10, 16)
+  love.graphics.print("保底 " .. Game.pity .. " 次", px + 8, 15)
   love.graphics.setColor(0.08, 0.08, 0.10, 1)
-  U.rr("fill", px + 10, 32, 86, 8, 3)
+  U.rr("fill", px + 8, 32, 70, 8, 3)
   love.graphics.setColor(0.78, 0.55, 0.22, 1)
-  U.rr("fill", px + 11, 33, 84 * (1 - Game.pity / Game.pityMax), 6, 2)
-  local cx = px + 110
-  love.graphics.setFont(Fonts.smallB)
-  if Game.cores.goldtooth then
-    love.graphics.setColor(T.goldLight)
-    love.graphics.print("金牙", cx, 22)
-    cx = cx + 44
+  local pityRatio = 1 - (Game.pity / math.max(1, Game.pityMax))
+  U.rr("fill", px + 9, 33, 68 * math.max(0, math.min(1, pityRatio)), 6, 2)
+  local cx = px + 86
+  local owned = {}
+  for _, id in ipairs(Game.CORE_ORDER) do
+    if Game.cores[id] then
+      local def = Game.CORE_DEFS[id]
+      owned[#owned + 1] = def and (def.short or def.name) or id
+    end
   end
-  if Game.cores.clock then
-    love.graphics.setColor(T.accent)
-    love.graphics.print("倒转时钟", cx, 22)
-    cx = cx + 76
-  end
-  if not Game.cores.goldtooth and not Game.cores.clock then
-    love.graphics.setFont(Fonts.tiny)
+  love.graphics.setFont(Fonts.tiny)
+  if #owned == 0 then
     love.graphics.setColor(T.dim)
-    love.graphics.print("尚未获得核心", cx, 24)
+    love.graphics.print("尚未获得核心", cx, 16)
+  else
+    love.graphics.setColor(T.goldLight)
+    love.graphics.printf(table.concat(owned, "  "), cx, 15, pw - (cx - px) - 8, "left")
   end
 end
 
@@ -395,7 +408,7 @@ function UI.drawRoles()
   y = y + 4
   love.graphics.setFont(Fonts.tiny)
   love.graphics.setColor(T.dim)
-  love.graphics.printf("点单位可查看属性并上场。相同兵种可合成升级，小丑也能把等级注入其他兵种。6 级转职，14 级二次转职，30 / 60 / 90 级觉醒。战斗结束后全体回满血，倒下的也会复活。", x, y, w, "left")
+  love.graphics.printf("6 级和 14 级各选一次转职。每关 10 波，第 6 波精英，第 10 波首领。第 3、6、9 波后可选核心。", x, y, w, "left")
 end
 
 function UI.drawButtons()
@@ -735,7 +748,7 @@ function UI.drawStatPanel()
   UI.statPanel = nil
   UI.statClose = nil
   local u = Battle.selected
-  if not u or UI.codexOpen then return end
+  if not u or UI.codexOpen or Game.classOffer or Game.mode == "corepick" then return end
   -- Don't cover the victory / defeat card.
   if Game.mode == "victory" or Game.mode == "defeat" then return end
 
@@ -856,7 +869,7 @@ function UI.drawCodex()
   love.graphics.printf("图  鉴", x, y + 16, w, "center")
   love.graphics.setFont(Fonts.body)
   love.graphics.setColor(T.cream)
-  love.graphics.printf("吸收相同单位或小丑来升级。6 级转职，14 级二次转职，30 / 60 / 90 级觉醒。", x + 40, y + 54, w - 80, "center")
+  love.graphics.printf("吸收相同单位或小丑来升级。6 级和 14 级各选一次转职，30 / 60 / 90 级觉醒。", x + 40, y + 54, w - 80, "center")
 
   local cb = {x = x + w - 96, y = y + 16, w = 72, h = 32}
   UI.codexClose = cb
@@ -882,25 +895,140 @@ function UI.drawCodex()
     love.graphics.setColor(0.45, 0.38, 0.22, 0.7)
     love.graphics.setLineWidth(1)
     U.rr("line", listX, ry, listW, rowH - 6, 8)
-    Sprites.drawPortrait(e.sprite, listX + 10, ry + 12, 40)
+    Sprites.drawPortrait(e.sprite, listX + 8, ry + 16, 36)
     if e.classSprite and e.classSprite ~= e.sprite then
-      Sprites.drawPortrait(e.classSprite, listX + 52, ry + 18, 28)
+      Sprites.drawPortrait(e.classSprite, listX + 46, ry + 18, 28)
+    end
+    if e.classSprite2 then
+      Sprites.drawPortrait(e.classSprite2, listX + 76, ry + 18, 28)
     end
     love.graphics.setFont(Fonts.bodyB)
     love.graphics.setColor(T.goldLight)
-    love.graphics.print(e.name, listX + 92, ry + 6)
+    love.graphics.print(e.name, listX + 112, ry + 6)
     love.graphics.setFont(Fonts.tiny)
     love.graphics.setColor(T.muted)
     local role = (e.rarityName or "") .. "  ·  " .. (e.role or "")
     if e.className then
       role = role .. "  到  " .. e.className
     end
-    love.graphics.print(role, listX + 160, ry + 9)
+    love.graphics.print(role, listX + 180, ry + 9)
     love.graphics.setColor(T.cream)
-    love.graphics.printf(e.classPath or "", listX + 92, ry + 28, listW - 110, "left")
+    love.graphics.printf(e.classPath or "", listX + 112, ry + 28, listW - 130, "left")
     love.graphics.setColor(T.gold)
-    love.graphics.printf(e.awakenPath or "", listX + 92, ry + 46, listW - 110, "left")
+    love.graphics.printf(e.awakenPath or "", listX + 112, ry + 46, listW - 130, "left")
   end
+end
+
+local function drawChoiceCard(card, title, lines, spriteId, hovered, accent)
+  love.graphics.setColor(0, 0, 0, 0.35)
+  U.rr("fill", card.x + 3, card.y + 4, card.w, card.h, 12)
+  love.graphics.setColor(hovered and 0.16 or 0.10, hovered and 0.14 or 0.11, hovered and 0.10 or 0.16, 0.98)
+  U.rr("fill", card.x, card.y, card.w, card.h, 12)
+  love.graphics.setLineWidth(hovered and 3 or 2)
+  love.graphics.setColor(accent or T.gold)
+  U.rr("line", card.x + 1, card.y + 1, card.w - 2, card.h - 2, 12)
+  if spriteId then
+    Sprites.drawEntity({
+      sprite = spriteId,
+      anim = "idle",
+      animT = Game.time or 0,
+      facing = "E",
+    }, card.x + card.w * 0.5, card.y + 136, { scale = 2, noShadow = false })
+  end
+  love.graphics.setFont(Fonts.heading)
+  love.graphics.setColor(T.goldLight)
+  love.graphics.printf(title or "", card.x + 12, card.y + 150, card.w - 24, "center")
+  love.graphics.setFont(Fonts.small)
+  love.graphics.setColor(T.cream)
+  local y = card.y + 178
+  for _, line in ipairs(lines or {}) do
+    local wrapped = wrapLines(Fonts.small, line, card.w - 28)
+    for _, wl in ipairs(wrapped) do
+      if y > card.y + card.h - 18 then break end
+      love.graphics.printf(wl, card.x + 14, y, card.w - 28, "center")
+      y = y + 18
+    end
+  end
+end
+
+function UI.drawClassOffer()
+  UI.classHits = {}
+  UI.classClose = nil
+  local offer = Game.classOffer
+  if not offer or not offer.unit or not offer.options or #offer.options == 0 then return end
+  love.graphics.setColor(0, 0, 0, 0.62)
+  love.graphics.rectangle("fill", 0, 0, T.W, T.H)
+  local n = #offer.options
+  local cardW = (n >= 3) and 300 or 430
+  local cardH = 340
+  local gap = 18
+  local total = n * cardW + (n - 1) * gap
+  local x0 = (T.W - total) * 0.5
+  local y0 = 150
+  love.graphics.setFont(Fonts.plaque)
+  love.graphics.setColor(T.goldLight)
+  local title = (offer.tier == 2) and "选择二次转职" or "选择转职"
+  love.graphics.printf(title, 0, 78, T.W, "center")
+  love.graphics.setFont(Fonts.body)
+  love.graphics.setColor(T.cream)
+  local who = Units.displayName(offer.unit) .. "  " .. Units.levelLabel(offer.unit) .. "    按 1 或 2 选择"
+  love.graphics.printf(who, 80, 116, T.W - 160, "center")
+  local mx, my = love.mouse.getPosition()
+  for i, c in ipairs(offer.options) do
+    local card = { x = x0 + (i - 1) * (cardW + gap), y = y0, w = cardW, h = cardH, index = i, id = c.id }
+    local hover = U.hit(mx, my, card)
+    local lines = { c.role or "", c.hint or "" }
+    drawChoiceCard(card, c.name, lines, c.sprite or c.id, hover, hover and T.goldLight or T.gold)
+    love.graphics.setFont(Fonts.tiny)
+    love.graphics.setColor(T.muted)
+    love.graphics.printf("按 " .. i, card.x, card.y + card.h - 22, card.w, "center")
+    UI.classHits[#UI.classHits + 1] = card
+  end
+  local cb = { x = T.W * 0.5 - 46, y = y0 + cardH + 16, w = 92, h = 32 }
+  UI.classClose = cb
+  local hover = U.hit(mx, my, cb)
+  love.graphics.setColor(hover and 0.40 or 0.22, hover and 0.24 or 0.16, hover and 0.16 or 0.12, 1)
+  U.rr("fill", cb.x, cb.y, cb.w, cb.h, 6)
+  love.graphics.setColor(hover and T.goldLight or T.gold)
+  U.rr("line", cb.x, cb.y, cb.w, cb.h, 6)
+  love.graphics.setFont(Fonts.smallB)
+  love.graphics.setColor(T.cream)
+  love.graphics.printf("关闭", cb.x, cb.y + 8, cb.w, "center")
+end
+
+function UI.drawCoreOffer()
+  UI.coreHits = {}
+  if Game.mode ~= "corepick" or not Game.coreOffer then return end
+  love.graphics.setColor(0, 0, 0, 0.66)
+  love.graphics.rectangle("fill", 0, 0, T.W, T.H)
+  local n = #Game.coreOffer
+  local cardW = 340
+  local cardH = 280
+  local gap = 18
+  local total = n * cardW + (n - 1) * gap
+  local x0 = (T.W - total) * 0.5
+  local y0 = 200
+  love.graphics.setFont(Fonts.plaque)
+  love.graphics.setColor(T.goldLight)
+  love.graphics.printf("选择核心", 0, 96, T.W, "center")
+  love.graphics.setFont(Fonts.body)
+  love.graphics.setColor(T.cream)
+  local sub = Stage.title(math.max(1, (Game.wave or 1) - 1)) .. " 已结束。选一个核心，它会改变转盘或金币。"
+  love.graphics.printf(sub, 60, 140, T.W - 120, "center")
+  local mx, my = love.mouse.getPosition()
+  for i, id in ipairs(Game.coreOffer) do
+    local def = Game.coreDef(id) or { name = id, desc = "" }
+    local card = { x = x0 + (i - 1) * (cardW + gap), y = y0, w = cardW, h = cardH, id = id }
+    local hover = U.hit(mx, my, card)
+    drawChoiceCard(card, def.name, { def.desc or "" }, nil, hover, hover and T.goldLight or {0.72, 0.55, 0.95, 1})
+    love.graphics.setFont(Fonts.heading)
+    love.graphics.setColor(T.gold)
+    love.graphics.printf(tostring(i), card.x, card.y + 28, card.w, "center")
+    UI.coreHits[#UI.coreHits + 1] = card
+  end
+  love.graphics.setFont(Fonts.tiny)
+  love.graphics.setColor(T.muted)
+  love.graphics.printf("按 1 或 2 或 3", 0, y0 + cardH + 16, T.W, "center")
 end
 
 function UI.draw()
@@ -915,6 +1043,8 @@ function UI.draw()
   UI.drawFloaters()
   UI.drawBanners()
   UI.drawOverlay()
+  UI.drawClassOffer()
+  UI.drawCoreOffer()
   UI.drawCodex()
   UI.drawUpdate()
 end
@@ -978,6 +1108,34 @@ function UI.click(x, y)
     UI.codexOpen = true
     return "consume"
   end
+
+  if Game.mode == "corepick" then
+    for _, h in ipairs(UI.coreHits) do
+      if U.hit(x, y, h) then
+        Audio.play("click")
+        Game.pickCore(h.id)
+        return "consume"
+      end
+    end
+    return "consume"
+  end
+
+  if Game.classOffer then
+    if UI.classClose and U.hit(x, y, UI.classClose) then
+      Audio.play("click")
+      Game.closeClassOffer()
+      return "consume"
+    end
+    for _, h in ipairs(UI.classHits) do
+      if U.hit(x, y, h) then
+        Audio.play("click")
+        local unit = Game.classOffer.unit
+        Game.tryClassChange(unit, h.id)
+        return "consume"
+      end
+    end
+    return "consume"
+  end
   if UI.statClose and U.hit(x, y, UI.statClose) then
     Audio.play("click")
     Battle.clearSelect()
@@ -1027,9 +1185,11 @@ function UI.click(x, y)
         Game.tryUnplace(Battle.selected)
         Audio.play("click")
       elseif act.id == "class" and Battle.selected then
-        Game.tryClassChange(Battle.selected)
+        Game.openClassOffer(Battle.selected)
+        Audio.play("click")
       elseif act.id == "second" and Battle.selected then
-        Game.trySecondClass(Battle.selected)
+        Game.openClassOffer(Battle.selected)
+        Audio.play("click")
       elseif act.id == "awaken" and Battle.selected then
         Game.tryAwaken(Battle.selected)
       end

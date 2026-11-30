@@ -307,7 +307,6 @@ Symbols.growth = {
   scalePerLevel = 0.012,
   scaleCap = 0.28,
 }
-Symbols.classTier2 = { hpMul = 1.18, atkMul = 1.12, scale = 1.06 }
 Symbols.awakenTiers = {
   [1] = { hp = 1.22, atk = 1.18, scale = 1.06 },
   [2] = { hp = 1.40, atk = 1.32, scale = 1.10 },
@@ -319,63 +318,33 @@ Symbols.gates = {
   awaken = { 30, 60, 90 },
 }
 
--- One class-change path per unit type. Combat role actually changes, not just the label.
-Symbols.classes = {
-  bastion = {
-    id = "bastion", symbol = "shield", name = "壁垒卫士",
-    sprite = "shield_c", role = "嘲讽坦克",
-    hint = "转职后嘲讽附近敌人，并周期性震地溅射",
-    hpMul = 1.30, atkMul = 0.95, speedMul = 0.92,
-    tauntRadius = 110, slamEvery = 4, aoe = 52,
-    tier2 = { hint = "二次转职：嘲讽范围扩大，震地更密", tauntRadius = 150, slamEvery = 3, aoe = 68 },
-  },
-  breaker = {
-    id = "breaker", symbol = "spear", name = "破阵枪兵",
-    sprite = "spear_c", role = "破甲突击",
-    hint = "转职后对高生命敌人额外伤害，攻击距离略长",
-    hpMul = 1.10, atkMul = 1.12, rangeAdd = 14, pierceMul = 1.45,
-    tier2 = { hint = "二次转职：破甲更强，攻击距离再拉长", rangeAdd = 26, pierceMul = 1.75 },
-  },
-  volley = {
-    id = "volley", symbol = "bow", name = "连珠射手",
-    sprite = "bow_c", role = "连射后排",
-    hint = "转职后会向第二个目标再射一箭",
-    hpMul = 1.05, atkMul = 1.05, multiShot = 2,
-    tier2 = { hint = "二次转职：连射保留，攻击间隔更短", multiShot = 2, periodMul = 0.82 },
-  },
-  frost = {
-    id = "frost", symbol = "mage", name = "冰霜术士",
-    sprite = "mage_c", role = "冰霜范围",
-    hint = "转职后溅射范围更大，并减速被命中的敌人",
-    hpMul = 1.05, atkMul = 1.05, aoe = 96, slowMul = 0.55, slowTime = 1.6,
-    tier2 = { hint = "二次转职：溅射更大，减速更久", aoe = 120, slowMul = 0.40, slowTime = 2.2 },
-  },
-  vanguard = {
-    id = "vanguard", symbol = "cavalry", name = "开路先锋",
-    sprite = "cavalry_c", role = "冲阵骑兵",
-    hint = "转职后每两次攻击就会冲锋，并短距前冲",
-    hpMul = 1.15, atkMul = 1.08, speedMul = 1.08, chargeEvery = 2,
-    tier2 = { hint = "二次转职：冲锋更频繁，移速更快", speedMul = 1.18, chargeEvery = 2 },
-  },
-  saint = {
-    id = "saint", symbol = "duelist", name = "剑圣",
-    sprite = "duelist_c", role = "吸血刺客",
-    hint = "转职后攻击会吸取生命",
-    hpMul = 1.12, atkMul = 1.10, lifesteal = 0.30,
-    tier2 = { hint = "二次转职：吸血比例提高", lifesteal = 0.45 },
-  },
-  fate = {
-    id = "fate", symbol = "joker", name = "命运愚者",
-    sprite = "joker_c", role = "范围光环",
-    hint = "转职后光环范围更大、加成更高",
-    hpMul = 1.10, atkMul = 1.10, auraRadius = 180, auraMul = 0.40,
-    tier2 = { hint = "二次转职：光环范围和攻击加成再提高", auraRadius = 220, auraMul = 0.55 },
-  },
-}
-
+-- Two tier-1 jobs per species, and two tier-2 jobs under each.
+-- See src/classes.lua. These names are the prototype's own.
+local ClassData = require "src.classes"
+Symbols.classes = ClassData.byId
+Symbols.classList = ClassData.list
 Symbols.classBySymbol = {}
-for _, c in pairs(Symbols.classes) do
-  Symbols.classBySymbol[c.symbol] = c
+Symbols.tier1BySymbol = {}
+Symbols.tier2ByParent = {}
+for _, c in ipairs(Symbols.classList) do
+  if c.tier == 1 then
+    local bucket = Symbols.tier1BySymbol[c.symbol]
+    if not bucket then
+      bucket = {}
+      Symbols.tier1BySymbol[c.symbol] = bucket
+    end
+    bucket[#bucket + 1] = c
+    if not Symbols.classBySymbol[c.symbol] then
+      Symbols.classBySymbol[c.symbol] = c
+    end
+  elseif c.tier == 2 and c.parent then
+    local bucket = Symbols.tier2ByParent[c.parent]
+    if not bucket then
+      bucket = {}
+      Symbols.tier2ByParent[c.parent] = bucket
+    end
+    bucket[#bucket + 1] = c
+  end
 end
 
 return Symbols

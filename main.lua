@@ -150,7 +150,22 @@ function love.keypressed(key)
     return
   end
   if key == "escape" and not Demo.enabled then
+    if Game.classOffer then
+      Game.closeClassOffer()
+      return
+    end
     love.event.quit()
+    return
+  end
+  if Game.classOffer and (key == "1" or key == "2" or key == "3") then
+    local offer = Game.classOffer
+    local c = offer.options and offer.options[tonumber(key)]
+    if c then Game.tryClassChange(offer.unit, c.id) end
+    return
+  end
+  if Game.mode == "corepick" and (key == "1" or key == "2" or key == "3") then
+    local id = Game.coreOffer and Game.coreOffer[tonumber(key)]
+    if id then Game.pickCore(id) end
     return
   end
   if key == "space" then

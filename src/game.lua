@@ -4,6 +4,7 @@ local T = require "src.theme"
 local U = require "src.utils"
 local Battle = require "src.battle"
 local Units = require "src.units"
+local Stage = require "src.stage"
 
 local Game = {}
 
@@ -18,17 +19,46 @@ Game.LINES = {
   { name = "反斜", cells = {{3, 1}, {2, 2}, {1, 3}} },
 }
 
+-- Cores change the reels or the gold economy. Names are this prototype's.
 Game.CORE_DEFS = {
   goldtooth = {
-    id = "goldtooth",
-    name = "金牙",
+    id = "goldtooth", short = "金牙", name = "金牙",
     desc = "本波第一次中奖，获得一次免费转动。",
   },
   clock = {
-    id = "clock",
-    name = "倒转时钟",
-    desc = "未中奖时，下次消耗减少 25 金币。",
+    id = "clock", short = "倒转", name = "倒转时钟",
+    desc = "未中奖时，下次转动消耗减半。",
   },
+  wildeye = {
+    id = "wildeye", short = "百搭", name = "百搭之眼",
+    desc = "每次转动至少出现一个小丑。",
+  },
+  purse = {
+    id = "purse", short = "横财", name = "横财",
+    desc = "中奖线获得的金币提高一半。",
+  },
+  extras = {
+    id = "extras", short = "加转", name = "加转",
+    desc = "每波可以多转动 2 次。",
+  },
+  magnet = {
+    id = "magnet", short = "同列", name = "同列",
+    desc = "转动时中列与左列相同，更容易连成一线。",
+  },
+  stipend = {
+    id = "stipend", short = "军饷", name = "军饷",
+    desc = "立刻获得 300 金币，之后每开始一波再获得 120 金币。",
+  },
+  charm = {
+    id = "charm", short = "幸运", name = "幸运",
+    desc = "每支付一次转动，保底计数减 2。",
+  },
+}
+Game.CORE_ORDER = { "goldtooth", "clock", "wildeye", "purse", "extras", "magnet", "stipend", "charm" }
+Game.GOLD_BAG = {
+  id = "goldbag", short = "金币", name = "一袋金币",
+  desc = "立刻获得 250 金币。这不是永久核心。",
+  gold = 250,
 }
 
 local START_GOLD = 1000
@@ -36,7 +66,8 @@ local BASE_COST = 50
 local COST_STEP = 50
 local MAX_SPINS = 6
 local PITY_MAX = 8
-local CLOCK_DISCOUNT = 25
+local STIPEND_WAVE = 120
+local STIPEND_NOW = 300
 
 local function defaultGrid()
   return {
@@ -72,7 +103,9 @@ function Game.reset()
   Game.flashT = 0
   Game.time = 0
   Game.pendingCore = nil
-  Game.mode = "recruit" -- recruit | battle | victory | defeat
+  Game.classOffer = nil
+  Game.coreOffer = nil
+  Game.mode = "recruit" -- recruit | battle | victory | defeat | corepick
   Game.lastBattleReward = 0
   Game.message = "转动招募单位，在左侧布置区自由放置后迎战"
   Battle.resetRun()
@@ -161,11 +194,20 @@ function Game.evaluate(grid)
         name = line.name,
         cells = line.cells,
         symbol = winId,
-        payout = def.payout,
+        payout = Game.linePayout(winId),
       }
     end
   end
   return wins
+end
+
+function Game.linePayout(symbolId)
+  local def = Symbols.byId[symbolId]
+  local pay = def and def.payout or 0
+  if Game.cores and Game.cores.purse then
+    pay = math.floor(pay * 1.5 + 0.5)
+  end
+  return pay
 end
 
 function Game.rollGrid()
@@ -176,7 +218,31 @@ function Game.rollGrid()
       g[r][c] = Symbols.randomId()
     end
   end
+  if Game.cores and Game.cores.magnet then
+    for r = 1, 3 do
+      g[r][2] = g[r][1]
+    end
+  end
+  if Game.cores and Game.cores.wildeye then
+    local has = false
+    for r = 1, 3 do
+      for c = 1, 3 do
+        if g[r][c] == "joker" then has = true end
+      end
+    end
+    if not has then
+      -- Keep a copied column intact: drop the wild on the right reel.
+      local r = love.math.random(1, 3)
+      g[r][3] = "joker"
+    end
+  end
   return g
+end
+
+function Game.applyClockDiscount()
+  if not (Game.cores and Game.cores.clock) then return end
+  local nextRaw = Game.baseCost + Game.spinIndex * Game.costStep
+  Game.costDiscount = math.floor(nextRaw / 2)
 end
 
 -- A clearly readable forced board used by the demo / screenshot mode.
@@ -290,6 +356,9 @@ function Game.tryMerge(a, b)
     end
   end
   Units.mergeInto(keep, consumed, kind)
+  if Units.canClassChange(keep) or Units.canSecondClass(keep) then
+    Game.openClassOffer(keep)
+  end
   if Game.isOnField(consumed) then
     Battle.removeUnit(consumed)
   else
@@ -309,32 +378,45 @@ function Game.tryMerge(a, b)
   return true, keep
 end
 
-function Game.tryClassChange(u)
+function Game.openClassOffer(u)
+  if Game.mode ~= "recruit" or Battle.running then return false end
+  local opts = Units.classOptions(u)
+  if not u or #opts == 0 then return false end
+  Game.classOffer = {
+    unit = u,
+    options = opts,
+    tier = opts[1].tier or 1,
+  }
+  Battle.select(u)
+  return true
+end
+
+function Game.closeClassOffer()
+  Game.classOffer = nil
+end
+
+function Game.tryClassChange(u, classId)
   if Game.mode ~= "recruit" or Battle.running then return false, "现在不能转职" end
-  local c, err = Units.classChange(u)
+  local c, err = Units.applyClass(u, classId)
   if not c then
     Game.message = err or "无法转职"
     Audio.play("error")
     return false
   end
-  Game.message = "已转职为「" .. c.name .. "」"
+  Game.classOffer = nil
+  local tierName = (c.tier == 2) and "二次转职" or "转职"
+  Game.message = tierName .. "为「" .. c.name .. "」"
   Game.banner(Game.message, "core", 2.2)
   Audio.play("place")
+  -- A merge can jump past both gates. Offer the second choice immediately.
+  if Units.canSecondClass(u) then
+    Game.openClassOffer(u)
+  end
   return true, c
 end
 
-function Game.trySecondClass(u)
-  if Game.mode ~= "recruit" or Battle.running then return false, "现在不能转职" end
-  local c, err = Units.secondClass(u)
-  if not c then
-    Game.message = err or "无法二次转职"
-    Audio.play("error")
-    return false
-  end
-  Game.message = "「" .. c.name .. "」已二次转职，技能得到强化"
-  Game.banner(Game.message, "core", 2.2)
-  Audio.play("place")
-  return true, c
+function Game.trySecondClass(u, classId)
+  return Game.tryClassChange(u, classId)
 end
 
 function Game.tryAwaken(u)
@@ -409,8 +491,9 @@ end
 
 local function grantPityCore()
   local pool = {}
-  if not Game.cores.goldtooth then pool[#pool + 1] = "goldtooth" end
-  if not Game.cores.clock then pool[#pool + 1] = "clock" end
+  for _, id in ipairs(Game.CORE_ORDER) do
+    if not Game.cores[id] then pool[#pool + 1] = id end
+  end
   if #pool == 0 then
     Game.gold = Game.gold + 150
     Game.banner("保底：已拥有全部核心，获得 150 金币", "gold", 2.6)
@@ -443,7 +526,8 @@ function Game.beginSpin(opts)
   else
     Game.costDiscount = 0
     Game.spinIndex = Game.spinIndex + 1
-    Game.pity = Game.pity - 1
+    local pityStep = (Game.cores.charm and 2 or 1)
+    Game.pity = Game.pity - pityStep
     if Game.pity <= 0 then
       Game.pity = Game.pityMax
       Game.pendingCore = true
@@ -518,8 +602,8 @@ function Game.resolveSpin()
   else
     Game.phase = "idle"
     if Game.cores.clock then
-      Game.costDiscount = CLOCK_DISCOUNT
-      Game.banner("倒转时钟：下次消耗减少 25", "info", 1.8)
+      Game.applyClockDiscount()
+      Game.banner("倒转时钟：下次消耗减半", "info", 1.8)
     end
     if Game.spinIndex >= Game.maxSpins then
       Game.message = "本波转动已用完，请在布置区放置单位并迎战"
@@ -559,10 +643,20 @@ function Game.startFight()
   end
   if Game.phase == "celebrating" then Game.endCelebrate() end
   Battle.clearSelect()
+  Game.classOffer = nil
   Game.mode = "battle"
   Battle.start(Game.wave)
   Game.message = "守塔中…"
-  Game.banner("第 " .. Game.wave .. " 波敌军来袭！", "warn", 1.8)
+  local tag = Stage.tag(Game.wave)
+  local banner = Stage.title(Game.wave)
+  if tag == "精英" then
+    banner = banner .. "：精英头目来袭"
+  elseif tag == "首领" then
+    banner = banner .. "：首领来袭"
+  else
+    banner = banner .. "：敌军来袭"
+  end
+  Game.banner(banner, "warn", 1.8)
   return true
 end
 
@@ -595,8 +689,79 @@ function Game.restartRun()
   return true
 end
 
+function Game.rollCoreOptions(n)
+  n = n or 3
+  local pool = {}
+  for _, id in ipairs(Game.CORE_ORDER) do
+    if not Game.cores[id] then pool[#pool + 1] = id end
+  end
+  for i = #pool, 2, -1 do
+    local j = love.math.random(1, i)
+    pool[i], pool[j] = pool[j], pool[i]
+  end
+  local out = {}
+  for i = 1, math.min(n, #pool) do
+    out[#out + 1] = pool[i]
+  end
+  while #out < n do
+    out[#out + 1] = Game.GOLD_BAG.id
+  end
+  return out
+end
+
+function Game.beginCoreOffer(forced)
+  local options = forced or Game.rollCoreOptions(3)
+  if not options or #options == 0 then return false end
+  Game.coreOffer = options
+  Game.classOffer = nil
+  Game.mode = "corepick"
+  Game.message = "选一个核心。它会改变转盘或金币。"
+  Game.banner(Stage.title(Game.wave - 1) .. " 结束，请选择核心", "core", 2.4)
+  return true
+end
+
+function Game.coreDef(id)
+  if id == Game.GOLD_BAG.id then return Game.GOLD_BAG end
+  return Game.CORE_DEFS[id]
+end
+
+function Game.pickCore(id)
+  if Game.mode ~= "corepick" then return false end
+  local offered = false
+  for _, cid in ipairs(Game.coreOffer or {}) do
+    if cid == id then offered = true break end
+  end
+  if not offered then return false end
+  if id == Game.GOLD_BAG.id then
+    local gold = Game.GOLD_BAG.gold or 250
+    Game.gold = Game.gold + gold
+    Game.addFloater("+" .. gold .. " 金币", T.goldAnchor.x + 50, T.goldAnchor.y + 18, {1, 0.92, 0.45, 1})
+    Game.banner("一袋金币：获得 " .. gold .. " 金币", "gold", 2.2)
+    Audio.play("coin")
+  else
+    local def = Game.CORE_DEFS[id]
+    if not def or Game.cores[id] then return false end
+    Game.cores[id] = true
+    if id == "extras" then
+      Game.maxSpins = MAX_SPINS + 2
+    end
+    if id == "stipend" then
+      Game.gold = Game.gold + STIPEND_NOW
+      Game.addFloater("+" .. STIPEND_NOW .. " 金币", T.goldAnchor.x + 50, T.goldAnchor.y + 18, {1, 0.92, 0.45, 1})
+    end
+    Game.banner("获得核心：「" .. def.name .. "」", "core", 2.6)
+    Audio.play("core")
+  end
+  Game.coreOffer = nil
+  Game.mode = "recruit"
+  Game.phase = "idle"
+  Game.message = Stage.title(Game.wave) .. "：可继续转动或直接迎战"
+  return true
+end
+
 function Game.nextWave()
   if not Game.canNextWave() then return false end
+  local finished = Game.wave
   Game.wave = Game.wave + 1
   Game.spinIndex = 0
   Game.costDiscount = 0
@@ -605,11 +770,20 @@ function Game.nextWave()
   Game.phase = "idle"
   Game.lastWins = {}
   Game.lastPayout = 0
+  Game.classOffer = nil
   Battle.restoreAfterBattle()
   Battle.prepare(Game.wave)
-  Game.banner("第 " .. Game.wave .. " 波招募开始", "ok", 2.0)
-  Game.message = "第 " .. Game.wave .. " 波：可继续转动或直接迎战"
+  if Game.cores.stipend then
+    Game.gold = Game.gold + STIPEND_WAVE
+    Game.addFloater("+" .. STIPEND_WAVE .. " 金币", T.goldAnchor.x + 50, T.goldAnchor.y + 18, {0.55, 0.95, 0.70, 1})
+  end
   Audio.play("wave")
+  if Stage.coreWave(finished) then
+    Game.beginCoreOffer()
+    return true
+  end
+  Game.banner(Stage.title(Game.wave) .. " 招募开始", "ok", 2.0)
+  Game.message = Stage.title(Game.wave) .. "：可继续转动或直接迎战"
   return true
 end
 

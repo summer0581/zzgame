@@ -109,8 +109,8 @@ function T.compute()
   T.spriteScale = 4
 
   -- Top-bar anchors for floaters / HUD
-  T.goldAnchor = {x = 430, y = 18}
-  T.hpAnchor   = {x = 860, y = 18}
+  T.goldAnchor = {x = 520, y = 11}
+  T.hpAnchor   = {x = 836, y = 11}
 end
 
 function T.tileRect(col, row)

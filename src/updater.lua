@@ -475,6 +475,7 @@ local WINDOWED_FLAGS = {
   ["--selftest"] = true,
   ["--demo"] = true,
   ["--demo-screenshots"] = true,
+  ["--shots-v060"] = true,
 }
 
 function Updater.parseWaitPid(args)

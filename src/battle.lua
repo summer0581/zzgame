@@ -5,6 +5,7 @@ local Audio = require "src.audio"
 local Fonts = require "src.fonts"
 local Sprites = require "src.sprites"
 local Units = require "src.units"
+local Stage = require "src.stage"
 
 local Battle = {}
 
@@ -20,35 +21,83 @@ end
 
 function Battle.wavePlan(wave)
   wave = wave or 1
-  local n = math.min(12, 4 + math.floor((wave - 1) * 0.85))
+  local stage = Stage.number(wave)
+  local sw = Stage.wave(wave)
+  local kind = Stage.kind(wave)
   -- Each leaking enemy always costs 1 of the 7 base lives, regardless of kind or wave.
-  local plan = { count = n, list = {}, leak = 1 }
-  local hp = math.floor(28 + wave * 7)
-  local atk = math.floor(6 + wave * 1.15)
-  local speed = 50 + wave * 2.0
-  for i = 1, n do
-    local kind, name, mulHp, mulSp, mulAtk, color = "creep", "小兵", 1, 1, 1, {0.72, 0.28, 0.26}
-    if wave >= 3 and (i == 2 or i == n) then
-      kind, name, mulHp, mulSp, mulAtk, color = "runner", "突袭者", 0.7, 1.55, 0.85, {0.92, 0.72, 0.22}
+  local scale = 1 + (stage - 1) * 0.60
+  local creepHp = math.max(16, math.floor((28 + sw * 7) * scale))
+  local creepAtk = math.max(4, math.floor((6 + sw * 1.15) * scale))
+  local creepSpd = 50 + sw * 2.0 + (stage - 1) * 4
+
+  local function creep(i, n)
+    local ekind, name, mulHp, mulSp, mulAtk, color = "creep", "小兵", 1, 1, 1, {0.72, 0.28, 0.26}
+    if sw >= 3 and (i == 2 or i == n) then
+      ekind, name, mulHp, mulSp, mulAtk, color = "runner", "突袭者", 0.7, 1.55, 0.85, {0.92, 0.72, 0.22}
     end
-    if wave >= 5 and i == math.ceil(n * 0.5) then
-      kind, name, mulHp, mulSp, mulAtk, color = "brute", "重甲兵", 2.3, 0.62, 1.4, {0.42, 0.22, 0.55}
+    if (sw >= 5 or stage >= 2) and i == math.ceil(n * 0.5) then
+      ekind, name, mulHp, mulSp, mulAtk, color = "brute", "重甲兵", 2.3, 0.62, 1.4, {0.42, 0.22, 0.55}
     end
-    if wave >= 8 and i == n - 1 then
-      kind, name, mulHp, mulSp, mulAtk, color = "brute", "重甲兵", 2.5, 0.6, 1.5, {0.42, 0.22, 0.55}
+    if sw >= 8 and n > 2 and i == n - 1 then
+      ekind, name, mulHp, mulSp, mulAtk, color = "brute", "重甲兵", 2.5, 0.6, 1.5, {0.42, 0.22, 0.55}
     end
-    plan.list[#plan.list + 1] = {
-      kind = kind,
+    return {
+      kind = ekind,
+      sprite = ekind,
       name = name,
-      hp = math.max(16, math.floor(hp * mulHp)),
-      atk = math.max(4, math.floor(atk * mulAtk)),
-      speed = speed * mulSp,
-      period = (kind == "runner" and 0.8) or (kind == "brute" and 1.35) or 1.05,
+      hp = math.max(16, math.floor(creepHp * mulHp)),
+      atk = math.max(4, math.floor(creepAtk * mulAtk)),
+      speed = creepSpd * mulSp,
+      period = (ekind == "runner" and 0.8) or (ekind == "brute" and 1.35) or 1.05,
       color = color,
       leak = 1,
       slot = ((i - 1) % 5) + 1,
     }
   end
+
+  local plan = {
+    count = 0, list = {}, leak = 1,
+    kind = kind, stage = stage, stageWave = sw,
+  }
+  if kind == "mini" or kind == "boss" then
+    local escorts = (kind == "mini") and 4 or 3
+    for i = 1, escorts do
+      local e = creep(i, escorts)
+      e.hp = math.max(16, math.floor(e.hp * 0.85))
+      plan.list[#plan.list + 1] = e
+    end
+    local boss
+    if kind == "mini" then
+      boss = {
+        kind = "miniboss", sprite = "miniboss", name = "先锋头目",
+        hp = math.floor(creepHp * (11 + stage * 2)),
+        atk = math.max(8, math.floor(creepAtk * 2.1)),
+        speed = 34 + stage * 2,
+        period = 1.20,
+        color = {0.85, 0.25, 0.20},
+        leak = 1, slot = 3,
+        rank = "mini", splash = 70, scale = 1,
+      }
+    else
+      boss = {
+        kind = "boss", sprite = "boss", name = "攻城魔王",
+        hp = math.floor(creepHp * (26 + stage * 5)),
+        atk = math.max(12, math.floor(creepAtk * 2.8)),
+        speed = 26 + stage * 1.5,
+        period = 1.45,
+        color = {0.70, 0.20, 0.15},
+        leak = 1, slot = 3,
+        rank = "boss", splash = 96, scale = 1,
+      }
+    end
+    table.insert(plan.list, 2, boss)
+  else
+    local n = math.min(12, 4 + math.floor((sw - 1) * 0.85) + (stage - 1))
+    for i = 1, n do
+      plan.list[#plan.list + 1] = creep(i, n)
+    end
+  end
+  plan.count = #plan.list
   return plan
 end
 
@@ -344,7 +393,9 @@ local function unitDamage(unit, target)
     charged = true
   end
   if target and (unit.pierceMul or 1) > 1 then
-    if (target.maxHp or 0) >= 70 or target.kind == "brute" then
+    local heavy = (target.maxHp or 0) >= 70 or target.kind == "brute"
+      or target.kind == "miniboss" or target.kind == "boss" or target.rank
+    if heavy then
       dmg = dmg * unit.pierceMul
     end
   end
@@ -380,6 +431,22 @@ local function hurtEnemy(e, dmg, src)
     src.hp = math.min(src.maxHp, src.hp + heal)
     addFx("dmg", src.x, src.y - 40, {0.45, 1, 0.55, 1}, "+" .. tostring(math.floor(heal + 0.5)))
   end
+  if src and src.alive and (src.healAlly or 0) > 0 then
+    local ally, lowest = nil, 1
+    for _, u in ipairs(Battle.units) do
+      if u.alive and u ~= src and u.maxHp and u.maxHp > 0 then
+        local ratio = u.hp / u.maxHp
+        if ratio < lowest and U.dist(src.x, src.y, u.x, u.y) <= 180 then
+          ally, lowest = u, ratio
+        end
+      end
+    end
+    if ally and lowest < 1 then
+      local heal = dmg * src.healAlly
+      ally.hp = math.min(ally.maxHp, ally.hp + heal)
+      addFx("dmg", ally.x, ally.y - 36, {0.45, 1, 0.55, 1}, "+" .. tostring(math.floor(heal + 0.5)))
+    end
+  end
   if src and (src.slowTime or 0) > 0 then
     e.slowT = math.max(e.slowT or 0, src.slowTime)
     e.slowMul = src.slowMul or 0.55
@@ -396,8 +463,23 @@ local function hurtEnemy(e, dmg, src)
   end
 end
 
-local function hurtUnit(u, dmg)
+local function guardFactor(unit)
+  local best = 1
+  for _, j in ipairs(Battle.units) do
+    if j.alive and j ~= unit and (j.guardRadius or 0) > 0 then
+      local r = j.guardRadius
+      if U.dist2(j.x, j.y, unit.x, unit.y) <= r * r then
+        local m = j.guardMul or 0.8
+        if m < best then best = m end
+      end
+    end
+  end
+  return best
+end
+
+local function hurtUnit(u, dmg, src)
   if not u or not u.alive then return end
+  dmg = dmg * guardFactor(u)
   u.hp = u.hp - dmg
   u.flash = 0.18
   u.kbX = (u.kbX or 0) - 5
@@ -413,6 +495,11 @@ local function hurtUnit(u, dmg)
     addFx("burst", u.x, u.y, u.color)
   elseif not u.pending then
     Sprites.play(u, "hurt", true)
+  end
+  if src and src.alive and (u.reflect or 0) > 0 and not src.reflecting then
+    src.reflecting = true
+    hurtEnemy(src, dmg * u.reflect, nil)
+    src.reflecting = nil
   end
 end
 
@@ -458,7 +545,10 @@ local function spawnOne()
     slowMul = 1,
     melee = true,
     range = ENGAGE,
-    sprite = (spec.kind == "brute" and "brute") or spec.kind,
+    sprite = spec.sprite or ((spec.kind == "brute" and "brute") or spec.kind),
+    visualScale = spec.scale or 1,
+    rank = spec.rank,
+    splash = spec.splash or 0,
   }
   Battle.enemies[#Battle.enemies + 1] = e
   Battle.spawned = Battle.spawned + 1
@@ -538,24 +628,26 @@ end
 
 local function spawnProjectile(unit, target, dmg)
   local muzzleX, muzzleY = 16, -22
-  if unit.symbol == "mage" or unit.classId == "frost" then muzzleY = -26 end
+  if unit.symbol == "mage" then muzzleY = -26 end
   if unit.symbol == "joker" then muzzleY = -20 end
   local dir = (target.x >= unit.x) and 1 or -1
   Battle.projectiles[#Battle.projectiles + 1] = {
     x = unit.x + muzzleX * dir,
     y = unit.y + muzzleY,
     target = target,
-    speed = (unit.symbol == "mage" or unit.classId == "frost") and 320 or 460,
+    speed = (unit.symbol == "mage") and 320 or 460,
     damage = dmg,
     aoe = unit.aoe or 0,
     color = unit.color,
-    symbol = (unit.classId == "frost" and "mage") or unit.symbol,
+    symbol = unit.symbol,
     src = unit,
     slowMul = unit.slowMul,
     slowTime = unit.slowTime,
     alive = true,
   }
 end
+
+local extraMeleeHits
 
 local function deliverStrike(unit)
   local p = unit.pending
@@ -575,6 +667,7 @@ local function deliverStrike(unit)
         unit.y = unit.y + ny * (charged and 6 or 3)
       end
       hurtEnemy(target, dmg, unit)
+      extraMeleeHits(unit, target, dmg)
     end
     if (unit.aoe or 0) > 0 or ((unit.slamEvery or 0) > 0 and (unit.hits or 0) % unit.slamEvery == 0) then
       local radius = unit.aoe or 0
@@ -595,19 +688,45 @@ local function deliverStrike(unit)
     if target and target.alive then
       spawnProjectile(unit, target, dmg)
     end
-    if (unit.multiShot or 1) > 1 then
-      local second, secondD = nil, 1e12
-      for _, e in ipairs(Battle.enemies) do
-        if e.alive and e ~= target and inRange(unit, e) then
-          local d = U.dist(unit.x, unit.y, e.x, e.y)
-          if d < secondD then second, secondD = e, d end
+    local extra = math.max(0, (unit.multiShot or 1) - 1)
+    if extra > 0 then
+      local used = { [target] = true }
+      for _ = 1, extra do
+        local second, secondD = nil, 1e12
+        for _, e in ipairs(Battle.enemies) do
+          if e.alive and not used[e] and inRange(unit, e) then
+            local d = U.dist(unit.x, unit.y, e.x, e.y)
+            if d < secondD then second, secondD = e, d end
+          end
+        end
+        if second then
+          used[second] = true
+          spawnProjectile(unit, second, dmg * 0.85)
+        elseif target and target.alive then
+          spawnProjectile(unit, target, dmg * 0.55)
         end
       end
-      if second then
-        spawnProjectile(unit, second, dmg * 0.85)
-      elseif target and target.alive then
-        spawnProjectile(unit, target, dmg * 0.55)
+    end
+  end
+end
+
+function extraMeleeHits(unit, target, dmg)
+  local extra = math.max(0, (unit.multiShot or 1) - 1)
+  if extra <= 0 then return end
+  local used = { [target] = true }
+  for _ = 1, extra do
+    local second, secondD = nil, 1e12
+    for _, e in ipairs(Battle.enemies) do
+      if e.alive and not used[e] and inRange(unit, e) then
+        local d = U.dist(unit.x, unit.y, e.x, e.y)
+        if d < secondD then second, secondD = e, d end
       end
+    end
+    if second then
+      used[second] = true
+      hurtEnemy(second, dmg * 0.75, unit)
+    elseif target and target.alive then
+      hurtEnemy(target, dmg * 0.55, unit)
     end
   end
 end
@@ -794,7 +913,7 @@ local function steerEnemy(e, dt)
       e.cd = e.period
       e.pending = { target = blocker }
       e.struck = false
-      Sprites.play(e, Sprites.attackName(e.kind), true)
+      Sprites.play(e, Sprites.attackName(e.sprite or e.kind), true)
     elseif not e.pending and e.anim ~= "hurt" then
       if e.anim ~= "idle" then Sprites.play(e, "idle") end
     end
@@ -869,7 +988,14 @@ local function tickAnims(dt)
       e.pending = nil
       e.struck = true
       if t and t.alive then
-        hurtUnit(t, e.atk)
+        hurtUnit(t, e.atk, e)
+        if (e.splash or 0) > 0 then
+          for _, u in ipairs(Battle.units) do
+            if u.alive and u ~= t and U.dist(u.x, u.y, t.x, t.y) <= e.splash then
+              hurtUnit(u, e.atk * 0.45, e)
+            end
+          end
+        end
       end
     end
     if e.dying and e.animDone then
@@ -1209,7 +1335,22 @@ function Battle.drawField()
         end,
         bar = ee.alive and function()
           local top = select(1, Sprites.spriteTop(ee, ee.x, ee.y))
-          hpBar(ee.x - 12, top - 8, 24, 4, ee.hp / ee.maxHp)
+          local bw = ee.rank and 48 or 24
+          if ee.rank then
+            local tag = (ee.rank == "boss") and "首领" or "精英"
+            local label = tag .. " " .. (ee.name or "")
+            love.graphics.setFont(Fonts.tiny)
+            local tw = Fonts.tiny:getWidth(label)
+            love.graphics.setColor(0.05, 0.02, 0.02, 0.85)
+            U.rr("fill", ee.x - tw * 0.5 - 4, top - 22, tw + 8, 14, 3)
+            if ee.rank == "boss" then
+              love.graphics.setColor(1.0, 0.45, 0.28, 1)
+            else
+              love.graphics.setColor(1.0, 0.78, 0.32, 1)
+            end
+            love.graphics.print(label, ee.x - tw * 0.5, top - 21)
+          end
+          hpBar(ee.x - bw * 0.5, top - 8, bw, ee.rank and 5 or 4, ee.hp / math.max(1, ee.maxHp))
         end or nil,
       }
     end
@@ -1299,7 +1440,28 @@ function Battle.drawField()
     divider(x)
     x = x + 12
 
-    local plan = Battle.plan or Battle.wavePlan(require("src.game").wave)
+    local GameNow = require("src.game")
+    local plan = Battle.plan or Battle.wavePlan(GameNow.wave)
+    local stageText = Stage.title(GameNow.wave or 1)
+    local stageTag = Stage.tag(GameNow.wave or 1)
+    love.graphics.setFont(Fonts.smallB)
+    love.graphics.setColor(T.goldLight)
+    love.graphics.print(stageText, x, hy + 8)
+    local stageW = Fonts.smallB:getWidth(stageText)
+    if stageTag then
+      love.graphics.setFont(Fonts.tiny)
+      if stageTag == "首领" then
+        love.graphics.setColor(1.0, 0.45, 0.30, 1)
+      else
+        love.graphics.setColor(1.0, 0.78, 0.32, 1)
+      end
+      love.graphics.print(stageTag, x + stageW + 8, hy + 10)
+      stageW = stageW + 8 + Fonts.tiny:getWidth(stageTag)
+    end
+    x = x + stageW + 14
+    divider(x)
+    x = x + 12
+
     local livingE = 0
     for _, e in ipairs(Battle.enemies) do if e.alive then livingE = livingE + 1 end end
     local remain = (#(Battle.queue or {})) + livingE

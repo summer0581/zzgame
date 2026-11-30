@@ -75,7 +75,38 @@ local function makeQuads(img, fw, fh, cols, rows)
   return quads
 end
 
+local function addPromotionSprites()
+  local ok, Symbols = pcall(require, "src.symbols")
+  if not ok or not Symbols or not Symbols.classList then return end
+  for _, c in ipairs(Symbols.classList) do
+    local cav = c.symbol == "cavalry"
+    DEFS[c.id] = {
+      file = "assets/characters/cls_" .. c.id .. ".png",
+      attack = c.attack or "sword",
+      facing = "E",
+      footY = cav and 51 or 35,
+      fw = cav and 80 or 56,
+      fh = cav and 64 or 48,
+      layout = cav and "ew" or nil,
+      portrait = cav and { 46, 26, 24, 22 } or { 28, 16, 22, 22 },
+    }
+  end
+  DEFS.miniboss = {
+    file = "assets/characters/boss_mini.png",
+    attack = "sword", facing = "W", footY = 44,
+    fw = 56, fh = 48, layout = "ew",
+    portrait = { 28, 14, 24, 22 },
+  }
+  DEFS.boss = {
+    file = "assets/characters/boss_big.png",
+    attack = "sword", facing = "W", footY = 52,
+    fw = 72, fh = 56, layout = "ew",
+    portrait = { 24, 22, 28, 24 },
+  }
+end
+
 function Sprites.load()
+  addPromotionSprites()
   Sprites.scale = SCALE
   Sprites.defs = DEFS
   Sprites.anims = ANIMS
@@ -131,7 +162,9 @@ function Sprites.load()
       local fw, fh = def.fw, def.fh
       local cx, cy = fw * 0.5, math.max(2, (def.footY or 23) - 16)
       local pw, ph = 16, 16
-      if def.layout == "ew" then
+      if def.portrait then
+        cx, cy, pw, ph = def.portrait[1], def.portrait[2], def.portrait[3], def.portrait[4]
+      elseif def.layout == "ew" then
         pw, ph = 20, 18
         cx, cy = 22, 10
       end
@@ -327,11 +360,8 @@ function Sprites.spriteTop(entity, x, y)
   local scale = (entity.visualScale or 1) * SCALE
   -- Head is near the top of the opaque region; use a generous offset.
   local body = (def.footY or 23) * scale
-  -- Most bodies are ~14-20 px tall; add a little padding.
+  -- Use the real foot so bosses and cavalry put the bar above the sprite.
   local top = y - body + 2 * scale
-  if def.layout == "ew" then
-    top = y - 30 * scale
-  end
   return math.floor(top + 0.5), (def.fw * scale)
 end
 
