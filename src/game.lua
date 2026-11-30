@@ -104,6 +104,7 @@ function Game.reset()
   Game.time = 0
   Game.pendingCore = nil
   Game.classOffer = nil
+  Game.awakenOffer = nil
   Game.coreOffer = nil
   Game.mode = "recruit" -- recruit | battle | victory | defeat | corepick
   Game.lastBattleReward = 0
@@ -273,6 +274,9 @@ function Game.recruit(symbolId, count, opts)
       classId = opts.classId,
       awakenTier = opts.awakenTier,
       awakened = opts.awakened,
+      awakenPicks = opts.awakenPicks,
+      imprint = opts.imprint,
+      imprintLevel = opts.imprintLevel,
       hp = opts.hp,
     })
     u.uid = Game.allocUid()
@@ -355,7 +359,7 @@ function Game.tryMerge(a, b)
       keep, consumed = b, a
     end
   end
-  Units.mergeInto(keep, consumed, kind)
+  local _, report = Units.mergeInto(keep, consumed, kind)
   if Units.canClassChange(keep) or Units.canSecondClass(keep) then
     Game.openClassOffer(keep)
   end
@@ -372,6 +376,17 @@ function Game.tryMerge(a, b)
     Units.displayName(keep),
     keep.level or 1
   )
+  if report and report.action == "gain" then
+    label = string.format("%s，获得「%s」%d 级", label, report.name, report.level or 1)
+  elseif report and report.action == "upgrade" then
+    label = string.format("%s，「%s」升至 %d 级", label, report.name, report.level or 1)
+  elseif report and report.action == "capped" then
+    label = string.format("%s，「%s」已满 %d 级", label, report.name, report.level or 5)
+  elseif report and report.action == "convert" then
+    label = string.format("%s，刻印栏已有「%s」，「%s」折算为 %d 级",
+      label, report.kept or "刻印", report.name, report.levels or 1)
+  end
+  keep.lastImprintReport = report
   Game.message = label
   Game.banner(label, "ok", 2.0)
   Audio.play("core")
@@ -393,6 +408,7 @@ end
 
 function Game.closeClassOffer()
   Game.classOffer = nil
+  Game.awakenOffer = nil
 end
 
 function Game.tryClassChange(u, classId)
@@ -404,6 +420,7 @@ function Game.tryClassChange(u, classId)
     return false
   end
   Game.classOffer = nil
+  Game.awakenOffer = nil
   local tierName = (c.tier == 2) and "二次转职" or "转职"
   Game.message = tierName .. "为「" .. c.name .. "」"
   Game.banner(Game.message, "core", 2.2)
@@ -419,19 +436,52 @@ function Game.trySecondClass(u, classId)
   return Game.tryClassChange(u, classId)
 end
 
-function Game.tryAwaken(u)
+function Game.openAwakenOffer(u)
   if Game.mode ~= "recruit" or Battle.running then return false, "现在不能觉醒" end
-  local tier, err = Units.awaken(u)
+  local opts = Units.awakenOptions(u)
+  if not u or #opts == 0 then
+    local _, err = Units.awaken(u, nil)
+    Game.message = err or "现在不能觉醒"
+    return false, Game.message
+  end
+  Game.classOffer = nil
+  Game.awakenOffer = {
+    unit = u,
+    options = opts,
+    tier = (u.awakenTier or 0) + 1,
+  }
+  Battle.select(u)
+  return true
+end
+
+function Game.closeAwakenOffer()
+  Game.awakenOffer = nil
+end
+
+function Game.pickAwaken(u, boonId)
+  if Game.mode ~= "recruit" or Battle.running then return false, "现在不能觉醒" end
+  u = u or (Game.awakenOffer and Game.awakenOffer.unit)
+  local tier, err = Units.awaken(u, boonId)
   if not tier then
     Game.message = err or "无法觉醒"
     Audio.play("error")
-    return false
+    return false, Game.message
   end
+  Game.awakenOffer = nil
+  local pick = u.awakenPicks and u.awakenPicks[tier]
   local names = { "觉醒", "二次觉醒", "三次觉醒" }
   Game.message = "「" .. Units.displayName(u) .. "」完成" .. (names[tier] or "觉醒")
-  Game.banner(Game.message, "core", 2.2)
+    .. "，选择「" .. ((pick and pick.name) or "") .. "」"
+  Game.banner(Game.message, "core", 2.4)
   Audio.play("core")
   return true, tier
+end
+
+function Game.tryAwaken(u, boonId)
+  if boonId then
+    return Game.pickAwaken(u, boonId)
+  end
+  return Game.openAwakenOffer(u)
 end
 
 function Game.tryUnplace(u)
@@ -644,6 +694,7 @@ function Game.startFight()
   if Game.phase == "celebrating" then Game.endCelebrate() end
   Battle.clearSelect()
   Game.classOffer = nil
+  Game.awakenOffer = nil
   Game.mode = "battle"
   Battle.start(Game.wave)
   Game.message = "守塔中…"
@@ -714,6 +765,7 @@ function Game.beginCoreOffer(forced)
   if not options or #options == 0 then return false end
   Game.coreOffer = options
   Game.classOffer = nil
+  Game.awakenOffer = nil
   Game.mode = "corepick"
   Game.message = "选一个核心。它会改变转盘或金币。"
   Game.banner(Stage.title(Game.wave - 1) .. " 结束，请选择核心", "core", 2.4)
@@ -771,6 +823,7 @@ function Game.nextWave()
   Game.lastWins = {}
   Game.lastPayout = 0
   Game.classOffer = nil
+  Game.awakenOffer = nil
   Battle.restoreAfterBattle()
   Battle.prepare(Game.wave)
   if Game.cores.stipend then

@@ -71,6 +71,10 @@ function Demo.detect(argv)
       Demo.shotsV060 = true
       return true
     end
+    if a == "--shots-v070" then
+      Demo.shotsV070 = true
+      return true
+    end
   end
   return false
 end
@@ -201,6 +205,10 @@ function Demo.start()
     Demo.state = "v060_class6"
     Demo.t = 0
     print("[demo] capturing v0.6.0 shots")
+  elseif Demo.shotsV070 then
+    Demo.state = "v070_compare"
+    Demo.t = 0
+    print("[demo] capturing v0.7.0 shots")
   elseif Demo.fullscreenShot then
     Demo.state = "fullscreen_shot"
     seedRecruit()
@@ -483,34 +491,147 @@ local function runSelftest()
     end
     keep.level = 30
     Units.applyStats(keep, { fill = true })
-    if not Game.tryAwaken(keep) or keep.awakenTier ~= 1 then
-      fail("awaken at 30 failed")
+    local offer1 = Units.awakenOptions(keep)
+    if #offer1 ~= 3 then
+      fail("awaken at 30 should offer 3 skills, got " .. tostring(#offer1))
+    elseif not Game.tryAwaken(keep) then
+      fail("opening the awaken offer failed")
+    elseif not Game.awakenOffer or #Game.awakenOffer.options ~= 3 then
+      fail("awaken offer was not opened")
     else
-      ok("30 级第一次觉醒")
+      local pickId = offer1[1].id
+      if not Game.pickAwaken(keep, pickId) or keep.awakenTier ~= 1 then
+        fail("awaken at 30 failed")
+      elseif not keep.awakenPicks or not keep.awakenPicks[1] or keep.awakenPicks[1].id ~= pickId then
+        fail("awaken pick was not stored")
+      else
+        ok("30 级觉醒三选一，选了「" .. tostring(keep.awakenPicks[1].name) .. "」")
+      end
     end
     if Game.tryAwaken(keep) then
       fail("31-59 should not awaken again")
     end
     keep.level = 60
     Units.applyStats(keep, { fill = true })
-    if not Game.tryAwaken(keep) or keep.awakenTier ~= 2 then
+    local offer2 = Units.awakenOptions(keep)
+    if #offer2 ~= 3 then
+      fail("awaken at 60 should offer 3 skills, got " .. tostring(#offer2))
+    elseif not Game.pickAwaken(keep, offer2[3].id) or keep.awakenTier ~= 2 then
       fail("awaken at 60 failed")
     else
-      ok("60 级第二次觉醒")
+      ok("60 级第二次觉醒三选一")
     end
     keep.level = 90
     Units.applyStats(keep, { fill = true })
-    if not Game.tryAwaken(keep) or keep.awakenTier ~= 3 then
+    local offer3 = Units.awakenOptions(keep)
+    if #offer3 ~= 3 then
+      fail("awaken at 90 should offer 3 skills, got " .. tostring(#offer3))
+    elseif not Game.pickAwaken(keep, offer3[2].id) or keep.awakenTier ~= 3 then
       fail("awaken at 90 failed")
     else
-      ok("90 级第三次觉醒")
+      ok("90 级第三次觉醒三选一")
     end
     if Game.tryAwaken(keep) then
       fail("fourth awaken should be refused")
     else
-      ok("三次觉醒后不再觉醒")
+      ok("三次觉醒后不再觉醒，门槛仍是 90")
     end
   end
+
+  -- Imprints travel with the absorbed species. One slot, cap 5.
+  Game.bench = {}
+  local host = Game.recruit("spear", 1)[1]
+  local feed = Game.recruit("spear", 1)[1]
+  Game.tryMerge(feed, host)
+  if not host.imprint or host.imprint.id ~= "spear" or host.imprint.level ~= 1 or host.level ~= 2 then
+    fail("merge should grant 贯刺刻印 1, got "
+      .. tostring(host.imprint and host.imprint.id) .. " lv"
+      .. tostring(host.imprint and host.imprint.level) .. " unit " .. tostring(host.level))
+  elseif not (Game.message or ""):find("刻印", 1, true) then
+    fail("merge message should mention 刻印: " .. tostring(Game.message))
+  else
+    ok("合成传入「贯刺刻印」1 级")
+  end
+  local again = Game.recruit("spear", 1)[1]
+  Game.tryMerge(again, host)
+  if not host.imprint or host.imprint.level ~= 2 or host.level ~= 3 then
+    fail("same imprint should upgrade, got level "
+      .. tostring(host.imprint and host.imprint.level) .. " unit " .. tostring(host.level))
+  else
+    ok("相同刻印升到 2 级")
+  end
+  host.imprint.level = 5
+  local capped = Game.recruit("spear", 1)[1]
+  local levelBefore = host.level
+  Game.tryMerge(capped, host)
+  if host.imprint.level ~= 5 or host.level ~= levelBefore + 1 then
+    fail("capped imprint should stay at 5 and not add an extra level, unit "
+      .. tostring(host.level) .. " imprint " .. tostring(host.imprint.level))
+  else
+    ok("刻印满 5 级后不再升级，也不额外加级")
+  end
+  local jokerSeal = Game.recruit("joker", 1)[1]
+  local beforeConvert = host.level
+  Game.tryMerge(jokerSeal, host)
+  if not host.imprint or host.imprint.id ~= "spear" or host.imprint.level ~= 5 then
+    fail("full slot should keep the old imprint")
+  elseif host.level ~= beforeConvert + 1 + 1 then
+    fail("different imprint should convert into +1 level, got " .. tostring(host.level)
+      .. " from " .. tostring(beforeConvert))
+  elseif not (Game.message or ""):find("折算", 1, true) then
+    fail("convert should be explained, message=" .. tostring(Game.message))
+  else
+    ok("刻印栏已满时，不同刻印折算为 1 级")
+  end
+  local lines = table.concat(Units.skillLines(host), " ")
+  if not lines:find("贯刺刻印", 1, true) or not lines:find("一阶", 1, true) then
+    fail("stat lines should separate imprint and awaken slots")
+  else
+    ok("属性说明里能看到刻印和觉醒栏")
+  end
+
+  local Imprints = require "src.imprints"
+  local armed = Units.newRecord("shield", { level = 3, imprint = { id = "shield", level = 3 } })
+  armed.imprintArm = "shield"
+  local boosted = Imprints.prepareStrike(armed, 0.5)
+  if (boosted.mul or 1) <= 1.4 or armed.imprintArm then
+    fail("固壁 should boost the next basic attack, mul=" .. tostring(boosted.mul))
+  else
+    ok("固壁刻印强化下一次普攻")
+  end
+  local spearUnit = Units.newRecord("spear", { imprint = "spear", imprintLevel = 1 })
+  if not Imprints.prepareStrike(spearUnit, 0).spear or Imprints.prepareStrike(spearUnit, 0.99).spear then
+    fail("贯刺刻印的额外命中概率不对")
+  else
+    ok("贯刺刻印按概率额外命中")
+  end
+  local weak = Imprints.tryWeaken({ id = "joker", level = 5 }, 0)
+  local weakMiss = Imprints.tryWeaken({ id = "joker", level = 1 }, 0.99)
+  if not weak or weak.atk >= 1 or weakMiss then
+    fail("戏法刻印削弱判定不对")
+  else
+    ok("戏法刻印可以削弱敌人")
+  end
+  local rider = Units.newRecord("cavalry", { level = 6, classId = "vanguard" })
+  local bare = Units.newRecord("cavalry", { level = 1 })
+  if not rider.active or rider.active.name ~= "开路冲击" or bare.active then
+    fail("class active missing or present too early: " .. tostring(rider.active and rider.active.name))
+  else
+    ok("6 级开路先锋有主动「开路冲击」，1 级没有")
+  end
+  Battle.resetRun()
+  rider.x, rider.y, rider.alive, rider.range = 420, 360, true, 220
+  Battle.units = { rider }
+  Battle.enemies = {
+    { alive = true, x = 520, y = 360, hp = 800, maxHp = 800, atk = 1, color = {1, 0.4, 0.3, 1}, kbX = 0, kind = "slime" },
+  }
+  local cast = Battle.castActive(rider)
+  if not cast or Battle.enemies[1].hp >= 800 or rider.lastSkill ~= "开路冲击" then
+    fail("开路冲击应该打到前方敌人, hp=" .. tostring(Battle.enemies[1].hp))
+  else
+    ok("开路冲击打到了前方的敌人")
+  end
+  Battle.resetRun()
 
   -- Joker injects its level into another class and is consumed.
   Game.bench = {}
@@ -705,10 +826,10 @@ local function runSelftest()
     end
   end
 
-  if Version.string ~= "0.6.0" then
-    fail("version should be 0.6.0, got " .. tostring(Version.string))
+  if Version.string ~= "0.7.0" then
+    fail("version should be 0.7.0, got " .. tostring(Version.string))
   else
-    ok("version string is 0.6.0")
+    ok("version string is 0.7.0")
   end
 
   do
@@ -1406,8 +1527,147 @@ local function updateV060(dt)
   end
 end
 
+local function putOnField(symbol, opts, x, y)
+  local u = Game.recruit(symbol, 1, opts)[1]
+  Game.removeFromBench(u)
+  Battle.placeAt(u, x, y)
+  return u
+end
+
+local function fieldSpot(px, py)
+  local d = T.deploy
+  return d.x + d.w * px, d.y + d.h * py
+end
+
+local function setupV070Compare()
+  Game.reset()
+  Game.bench = {}
+  Battle.resetRun()
+  UI.codexOpen = false
+  Game.classOffer = nil
+  Game.awakenOffer = nil
+  local x1, y1 = fieldSpot(0.38, 0.38)
+  local x2, y2 = fieldSpot(0.38, 0.70)
+  local x3, y3 = fieldSpot(0.72, 0.52)
+  putOnField("shield", { level = 1 }, x1, y1)
+  putOnField("spear", { level = 1 }, x2, y2)
+  putOnField("cavalry", { level = 1 }, x3, y3)
+  Battle.clearSelect()
+  Game.message = "1 级骑兵和 1 级步兵站在一起"
+end
+
+local function setupV070Classed()
+  Game.reset()
+  Game.bench = {}
+  Battle.resetRun()
+  UI.codexOpen = false
+  local x1, y1 = fieldSpot(0.34, 0.55)
+  local x2, y2 = fieldSpot(0.62, 0.34)
+  local x3, y3 = fieldSpot(0.70, 0.72)
+  putOnField("shield", { level = 1 }, x1, y1)
+  putOnField("cavalry", { level = 6, classId = "vanguard" }, x2, y2)
+  putOnField("cavalry", { level = 6, classId = "hammer" }, x3, y3)
+  Battle.clearSelect()
+  Game.message = "开路先锋（长枪）和重锤骑（灰马）"
+end
+
+local function setupV070Merge()
+  Game.reset()
+  Game.bench = {}
+  Battle.resetRun()
+  UI.codexOpen = false
+  Game.classOffer = nil
+  Game.awakenOffer = nil
+  local a = Game.recruit("shield", 1)[1]
+  local b = Game.recruit("shield", 1)[1]
+  Game.tryMerge(b, a)
+  Battle.clearSelect()
+  Game.banners = {}
+  Game.banner(Game.message, "ok", 6)
+end
+
+local function setupV070Stats()
+  Game.reset()
+  Game.bench = {}
+  Battle.resetRun()
+  UI.codexOpen = false
+  Game.classOffer = nil
+  Game.awakenOffer = nil
+  local x, y = fieldSpot(0.28, 0.48)
+  local u = putOnField("cavalry", {
+    level = 8,
+    classId = "vanguard",
+    imprint = { id = "cavalry", level = 2 },
+  }, x, y)
+  Battle.select(u)
+  Game.message = "属性面板：刻印、主动技能、觉醒栏分开显示"
+end
+
+local function setupV070Awaken()
+  Game.reset()
+  Game.bench = {}
+  Battle.resetRun()
+  UI.codexOpen = false
+  local u = Game.recruit("shield", 1, { level = 30, classId = "bastion" })[1]
+  Game.openAwakenOffer(u)
+end
+
+local function updateV070(dt)
+  Demo.t = Demo.t + dt
+  local s = Demo.state
+  if s == "v070_compare" and Demo.t >= 0.05 then
+    setupV070Compare()
+    Demo.state = "v070_compare_shot"
+    Demo.t = 0
+  elseif s == "v070_compare_shot" and Demo.t >= 0.25 then
+    Demo.request("v070-cavalry-compare.png")
+    Demo.state = "v070_classed"
+    Demo.t = 0
+  elseif s == "v070_classed" and Demo.t >= 0.15 then
+    setupV070Classed()
+    Demo.state = "v070_classed_shot"
+    Demo.t = 0
+  elseif s == "v070_classed_shot" and Demo.t >= 0.25 then
+    Demo.request("v070-cavalry-classed.png")
+    Demo.state = "v070_merge"
+    Demo.t = 0
+  elseif s == "v070_merge" and Demo.t >= 0.1 then
+    setupV070Merge()
+    Demo.state = "v070_merge_shot"
+    Demo.t = 0
+  elseif s == "v070_merge_shot" and Demo.t >= 0.25 then
+    Demo.request("v070-imprint-merge.png")
+    Demo.state = "v070_stats"
+    Demo.t = 0
+  elseif s == "v070_stats" and Demo.t >= 0.1 then
+    setupV070Stats()
+    Demo.state = "v070_stats_shot"
+    Demo.t = 0
+  elseif s == "v070_stats_shot" and Demo.t >= 0.25 then
+    Demo.request("v070-stat-panel.png")
+    Demo.state = "v070_awaken"
+    Demo.t = 0
+  elseif s == "v070_awaken" and Demo.t >= 0.1 then
+    setupV070Awaken()
+    Demo.state = "v070_awaken_shot"
+    Demo.t = 0
+  elseif s == "v070_awaken_shot" and Demo.t >= 0.3 then
+    Demo.request("v070-awaken-choice.png")
+    Demo.state = "v070_done"
+    Demo.t = 0
+  elseif s == "v070_done" and Demo.t >= 0.4 and not Demo.pending then
+    Demo.done = true
+    print("[demo] v0.7.0 shots done")
+    love.event.quit()
+  end
+end
+
 function Demo.update(dt)
   if not Demo.enabled or Demo.done then return end
+  if Demo.shotsV070 then
+    updateV070(dt)
+    return
+  end
   if Demo.shotsV060 then
     updateV060(dt)
     return

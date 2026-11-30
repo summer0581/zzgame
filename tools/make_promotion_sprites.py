@@ -34,7 +34,9 @@ HORN = (236, 224, 190, 255)
 WHITE = (244, 240, 230, 255)
 
 HUM = dict(fw=56, fh=48, ox=12, oy=12, foot=35, sw=32, sh=32, rows=8, cols=24)
-CAV = dict(fw=80, fh=64, ox=16, oy=20, foot=51, sw=48, sh=32, rows=2, cols=24)
+# The mount itself is the smaller horse in cavalry.png. This canvas only
+# leaves room for a lance, hammer or banner around that horse.
+CAV = dict(fw=80, fh=56, ox=8, oy=16, foot=47, sw=48, sh=32, rows=2, cols=24)
 
 
 def is_rider_core(p):

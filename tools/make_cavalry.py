@@ -148,6 +148,23 @@ def blit_map(px, ox, oy, rows, mapping=None):
                     px[xx, yy] = col
 
 
+def outline_body(img, hip_y):
+    """Outline pixels above the legs so the belly stays crisp and the legs do not merge."""
+    px = img.load()
+    cur = [[px[x, y] for x in range(FW)] for y in range(FH)]
+    for y in range(min(FH, hip_y + 1)):
+        for x in range(FW):
+            if cur[y][x][3] >= 40:
+                continue
+            hit = False
+            for nx, ny in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+                if 0 <= nx < FW and 0 <= ny < FH and cur[ny][nx][3] >= 40:
+                    hit = True
+                    break
+            if hit:
+                px[x, y] = O
+
+
 def outline(img):
     """1px dark outline around opaque pixels, only written into empty cells."""
     px = img.load()
@@ -165,102 +182,94 @@ def outline(img):
                 px[x, y] = O
 
 
-# Hand-tuned east-facing body / neck / head / tail (no legs).
-# The map is 48 wide, starting at y=6 so we have room for ears.
-# y=0 of the map corresponds to canvas y=6 when oy=6.
+# East-facing horse, drawn smaller than the old rectangular mount.
+# Head, neck, mane, chest, tucked belly, rump and tail are separate masses.
+# Hooves land on HOOF_Y. The rider is scaled down and seated on the back.
+# Rows are 44 columns. y=0 of the map is canvas y=BODY_Y.
 
+HOOF_Y = 30
+BODY_Y = 6
+RIDER_SIZE = (32, 22)
+# Seat lands on the horse's back. The head is drawn to the right of this box.
+RIDER_ORIGIN = (6, 3)
+
+# 46 columns. Head is to the right of the rider (rider occupies about x=18..31).
+# Tail joins the rump. Barrel is only a few pixels deep so it is not a slab.
 BODY = [
-    # 48 cols. y = 6+row. Head sits well to the right of the rider; rump joins the tail.
-    #          012345678901234567890123456789012345678901234567
-    "...................................nN...........",  # 6  ears
-    "..................................nNmN..........",  # 7
-    ".................................nNLLn..........",  # 8
-    "................................nNLLbLN.........",  # 9  forehead
-    "...............................nLLEPLLH.........",  # 10 eye
-    ".............................nnLbbbLLHHL........",  # 11 muzzle
-    "..........NNn...............nnLbbbbLLHJ.........",  # 12 nostril, tail start
-    "........NNnnmn.............nnbbbbbbLJM..........",  # 13
-    "......Nnnnmmn.............nbbbbbbbbLd...........",  # 14 neck into withers
-    ".....NnmmnNn......LbbbbbbbbbbbbbbbbB............",  # 15 back / rump to withers
-    "....Nnmmn........GSSbbbbbbbbbbbbbbbL............",  # 16 saddle
-    "...Nnmmn........GSBbbbbbbbbbbbbbbbbBL...........",  # 17
-    "...Nmm..........BBbbbbbbbbbbbbbbbbbBBL..........",  # 18 barrel
-    "...Nmn..........BbbbbbbbbbbbbbbbbbbbBBL.........",  # 19
-    "....Nn..........MBbbbbbbbbbbbbbbbbbbBBM.........",  # 20
-    "................MdBbbbbbbbbbbbbbbbbBM...........",  # 21 belly
-    ".................MdBBBBBBBBBBBBBBMd.............",  # 22
-    "..................DDMMMMMMMMMMMMD...............",  # 23
+    #            1         2         3         4
+    #  0123456789012345678901234567890123456789012345
+    "..................................N.........",  # 6  ear
+    ".................................NON........",  # 7
+    "................................NOLLON......",  # 8  poll
+    "...............................NOLBLN.......",  # 9
+    "..............................NOLPELN.......",  # 10 eye
+    ".............................NNOLBBLm.......",  # 11 muzzle
+    "............................NNNOLBBm........",  # 12
+    "...........................NNN..OBBBO.......",  # 13 neck
+    "...............N..........NN...OSBBBO......",  # 14 mane, withers
+    "..............NTN.............OBBBBBO......",  # 15 tail root, chest
+    ".............NTTN...........OBBBBBBBBO.....",  # 16 rump to barrel
+    "............NTTT...........OBBBBBBBBBBO....",  # 17
+    "............NTT............MBBBBBBBBBMO....",  # 18
+    ".............N.............MBBBBBBBBMMO....",  # 19 belly
+    "...........................OMMMMMMMMMO.....",  # 20 tuck
 ]
 
 
 def paint_body(px, ox=0, oy=0):
-    blit_map(px, ox, 6 + oy, BODY)
+    blit_map(px, ox, BODY_Y + oy, BODY)
 
 
 def paint_leg(px, x_hip, y_hip, kind, phase, far=False):
-    """kind: 'hind' or 'fore'. phase describes hoof placement.
-    phase keys: 'plant', 'back', 'fwd', 'up', 'tuck'
+    """One-pixel leg with a joint and a two-pixel hoof. Far legs are darker
+    and sit one pixel behind so four legs stay separate.
     """
-    shade = M if far else B
-    light = B if far else L
-    dark = D if far else MD
-    # geometry in relative coords from hip/shoulder
-    # mid joint and hoof offsets
+    upper = D if far else MD
+    lower = O if far else SK
     table = {
         "hind": {
-            "plant": (0, 3, -1, 8),
-            "back":  (-1, 3, -3, 8),
-            "fwd":   (1, 3,  2, 8),
-            "up":    (0, 2,  0, 6),
-            "tuck":  (1, 2,  2, 5),
-            "cock":  (0, 3,  1, 7),
+            "plant": (0, 5, 0, 11),
+            "back":  (-1, 5, -3, 11),
+            "fwd":   (1, 5, 2, 11),
+            "up":    (1, 3, 1, 7),
+            "tuck":  (1, 3, 2, 7),
+            "cock":  (0, 5, 1, 10),
         },
         "fore": {
-            "plant": (0, 3,  1, 8),
-            "back":  (-1, 3, -2, 8),
-            "fwd":   (1, 3,  3, 8),
-            "up":    (0, 2,  1, 6),
-            "tuck":  (0, 2,  0, 5),
-            "cock":  (0, 3,  0, 8),
+            "plant": (0, 5, 1, 11),
+            "back":  (-1, 5, -1, 11),
+            "fwd":   (1, 5, 3, 11),
+            "up":    (0, 3, 1, 7),
+            "tuck":  (0, 3, 0, 7),
+            "cock":  (0, 5, 0, 10),
         },
     }
     dxm, dym, dxh, dyh = table[kind][phase]
-    # far legs sit 2px left (behind) of near legs
     if far:
         x_hip -= 2
 
-    def stamp_seg(x0, y0, x1, y1, col, width=2):
+    def stamp_seg(x0, y0, x1, y1, col):
         steps = max(abs(x1 - x0), abs(y1 - y0), 1)
         for i in range(steps + 1):
             t = i / steps
             x = int(round(x0 + (x1 - x0) * t))
             y = int(round(y0 + (y1 - y0) * t))
-            for w in range(width):
-                xx = x + w - (1 if width == 3 else 0)
-                if 0 <= xx < FW and 0 <= y < FH:
-                    # don't overwrite a hoof later
-                    px[xx, y] = col if w == 0 or w == width - 1 else light
+            if 0 <= x < FW and 0 <= y < FH and px[x, y][3] < 40:
+                px[x, y] = col
 
     x_mid, y_mid = x_hip + dxm, y_hip + dym
-    x_hoof, y_hoof = x_hip + dxh, y_hip + dyh
-    # upper (thigh) thicker
-    stamp_seg(x_hip, y_hip, x_mid, y_mid, shade, 3 if not far else 2)
-    # lower cannon
-    stamp_seg(x_mid, y_mid, x_hoof, y_hoof - 1, dark if far else SK, 2)
-    # hoof block, slightly forward
-    hy = min(FH - 1, y_hoof)
-    hx = x_hoof
-    for dx in range(-1, 3):
-        if 0 <= hx + dx < FW:
-            if hy < FH:
-                px[hx + dx, hy] = HF
-            if hy + 1 < FH and 0 <= hy + 1:
-                px[hx + dx, min(FH - 1, hy + 1)] = K
-    # hoof outline ends
-    if 0 <= hx - 1 < FW and hy < FH:
-        px[hx - 1, hy] = K
-    if 0 <= hx + 2 < FW and hy < FH:
-        px[hx + 2, hy] = K
+    x_hoof, y_hoof = x_hip + dxh, min(HOOF_Y, y_hip + dyh)
+    stamp_seg(x_hip, y_hip, x_mid, y_mid, upper)
+    stamp_seg(x_mid, y_mid, x_hoof, y_hoof - 1, lower)
+    # Near legs are a pixel thicker so they read at game scale, still separate from the far leg.
+    if not far:
+        stamp_seg(x_mid + 1, y_mid, x_hoof + 1, y_hoof - 1, B)
+    for dx in (0, 1):
+        xx = x_hoof + dx
+        if 0 <= xx < FW and 0 <= y_hoof < FH:
+            px[xx, y_hoof] = HF
+        if 0 <= xx < FW and y_hoof + 1 <= HOOF_Y and y_hoof + 1 < FH:
+            px[xx, y_hoof + 1] = O
 
 
 # Walk cycle (near-hind, far-hind, near-fore, far-fore)
@@ -316,21 +325,21 @@ def draw_horse(pose="idle", frame=0):
 
     paint_body(px, ox=ox, oy=bob)
 
-    # hip / shoulder anchors — these sit on the belly line of the body map
-    # body belly is around canvas y=22+bob, rump x~14, chest x~28
-    hip_y = 22 + bob
-    sh_y = 22 + bob
-    hip_x = 14 + ox
-    sh_x = 28 + ox
+    # Belly line is the last body row. Rump is left, chest is right, clear of the head.
+    hip_y = BODY_Y + 13 + bob
+    sh_y = hip_y
+    hip_x = 18 + ox
+    sh_x = 30 + ox
 
     nh, fh, nf, ff = phases
-    # far first, then near
     paint_leg(px, hip_x, hip_y, "hind", fh, far=True)
     paint_leg(px, sh_x, sh_y, "fore", ff, far=True)
-    paint_leg(px, hip_x, hip_y, "hind", nh, far=False)
-    paint_leg(px, sh_x, sh_y, "fore", nf, far=False)
+    paint_leg(px, hip_x + 2, hip_y, "hind", nh, far=False)
+    paint_leg(px, sh_x + 2, sh_y, "fore", nf, far=False)
 
-    outline(img)
+    # Outline the body only. Legs already carry their own dark pixels;
+    # a full outline would weld the four legs back into two posts.
+    outline_body(img, hip_y)
     # re-assert eye so outline doesn't swallow it
     # eye is at BODY row 4 (canvas 10+bob), chars around x=32-34
     # BODY[4] = "..........................nnLbEPLbLH............"
@@ -346,35 +355,33 @@ def draw_horse(pose="idle", frame=0):
 
 
 FALLEN = [
-    # three stages, maps placed at y=18, 20, 22 so they stay on-canvas
-    # stage 0 buckling
+    # Buckle, then drop. Still a horse: head, neck, body, folded legs.
     [
-        "........Nnn...............................",
-        "......Nnmmn......GSSS.....nNLLn...........",
-        ".....Nmmn.......SBbbbbbbnnLbEPLbL.........",
-        "....Nmn.........BbbbbbbbbLbbbLLHHJ........",
-        "................MBbbbbbbbbbbbLd...........",
-        ".........ss......MdBBBBBBBBMd.............",
-        ".........sF......ss.....ss................",
-        ".........FF......sF.....FF................",
+        "...........N..............................",
+        "..........NOLN........N...................",
+        ".........NOLPELJ.....NTN..................",
+        "........NNOLBB......NTT..OBBBBBBO.........",
+        ".......NNN..........OBBBBBBBBBBBO.........",
+        "...................OMBBBBBBBBMMO..........",
+        "...................OsFFsFF.sFF............",
+        "....................FF..FF..FF............",
     ],
     [
-        "......Nnn.................................",
-        "....Nnmmn............nNLn.................",
-        "....Nmn......GSSSbbbnnLLEPLH..............",
-        ".............BbbbbbbbbbbLLHJ..............",
-        ".............MBbbbbbbbbbBM................",
-        "........ss....MdBBBBBMd...ss..............",
-        "........sF...............sF...............",
-        "........FF...............FF...............",
+        ".....NOLN.................................",
+        "....NOLPELJ......N........................",
+        "...NNOLBB.......NTN..OBBBBBBO.............",
+        "..NNN...........OBBBBBBBBBBBO.............",
+        "...............OMBBBBBBBBMMO..............",
+        "...............OsFF.sFF.sFF...............",
+        "................FF...FF..FF...............",
     ],
     [
-        "....Nnnn..................................",
-        "...Nnmm.....GSSSbbbbnnNLLn................",
-        "....Nn......BbbbbbbbbLbEPLH...............",
-        "............MBbbbbbbbbLLHJ................",
-        ".......ss....MdMMMMMd...sss...............",
-        ".......FF..............FFF................",
+        "..NOLPELJ.................................",
+        ".NNOLBB....N..............................",
+        "NNN.......NTNOBBBBBBBBO...................",
+        "..........OBBBBBBBBBBBO...................",
+        ".........OMBBBBBBMMsFF....................",
+        ".........OsFF.sFF.FF......................",
     ],
 ]
 
@@ -383,21 +390,25 @@ def draw_fallen(frame):
     img = Image.new("RGBA", (FW, FH), (0, 0, 0, 0))
     px = img.load()
     stage = min(max(frame, 0), 2)
-    # pin the last row of the map to y=31
     rows = FALLEN[stage]
-    oy = FH - len(rows)
+    oy = HOOF_Y - (len(rows) - 1)
     blit_map(px, 2, oy, rows)
     outline(img)
     return img
 
 
+def fit_rider(rider, dx=0, dy=0):
+    """Nearest-neighbor shrink so the knight sits on the smaller horse."""
+    small = rider.resize(RIDER_SIZE, Image.NEAREST)
+    canvas = Image.new("RGBA", (FW, FH), (0, 0, 0, 0))
+    ox, oy = RIDER_ORIGIN
+    canvas.paste(small, (ox + dx, oy + dy), small)
+    return canvas
+
+
 def composite(horse, rider, dx=0, dy=0):
     out = horse.copy()
-    if dx or dy:
-        shifted = Image.new("RGBA", (FW, FH), (0, 0, 0, 0))
-        shifted.paste(rider, (dx, dy), rider)
-        rider = shifted
-    out.alpha_composite(rider)
+    out.alpha_composite(fit_rider(rider, dx, dy))
     return out
 
 

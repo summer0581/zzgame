@@ -154,7 +154,17 @@ function love.keypressed(key)
       Game.closeClassOffer()
       return
     end
+    if Game.awakenOffer then
+      Game.closeAwakenOffer()
+      return
+    end
     love.event.quit()
+    return
+  end
+  if Game.awakenOffer and (key == "1" or key == "2" or key == "3") then
+    local offer = Game.awakenOffer
+    local c = offer.options and offer.options[tonumber(key)]
+    if c then Game.pickAwaken(offer.unit, c.id) end
     return
   end
   if Game.classOffer and (key == "1" or key == "2" or key == "3") then

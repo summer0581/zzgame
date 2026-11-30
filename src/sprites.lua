@@ -35,14 +35,14 @@ local DEFS = {
   spear   = { file = "assets/characters/warrior_red.png",     attack = "sword", facing = "E", footY = 23 },
   bow     = { file = "assets/characters/archer_green.png",    attack = "bow",   facing = "E", footY = 23 },
   mage    = { file = "assets/characters/mage_red.png",        attack = "staff", facing = "E", footY = 23 },
-  cavalry = { file = "assets/characters/cavalry.png",         attack = "sword", facing = "E", footY = 31, fw = 48, fh = 32, layout = "ew" },
+  cavalry = { file = "assets/characters/cavalry.png",         attack = "sword", facing = "E", footY = 31, topY = 3, fw = 48, fh = 32, layout = "ew", portrait = { 28, 16, 30, 24 } },
   duelist = { file = "assets/characters/warrior_blue.png",    attack = "sword", facing = "E", footY = 23 },
   joker   = { file = "assets/characters/jester.png",          attack = "throw", facing = "E", footY = 23 },
   shield_c  = { file = "assets/characters/soldier_yellow.png",    attack = "sword", facing = "E", footY = 23 },
   spear_c   = { file = "assets/characters/human_soldier_red.png", attack = "sword", facing = "E", footY = 23 },
   bow_c     = { file = "assets/characters/archer_purple.png",     attack = "bow",   facing = "E", footY = 23 },
   mage_c    = { file = "assets/characters/mage_cyan.png",         attack = "staff", facing = "E", footY = 23 },
-  cavalry_c = { file = "assets/characters/cavalry_crimson.png",   attack = "sword", facing = "E", footY = 31, fw = 48, fh = 32, layout = "ew" },
+  cavalry_c = { file = "assets/characters/cavalry_crimson.png",   attack = "sword", facing = "E", footY = 31, topY = 3, fw = 48, fh = 32, layout = "ew", portrait = { 28, 16, 30, 24 } },
   duelist_c = { file = "assets/characters/warrior_silver.png",    attack = "sword", facing = "E", footY = 23 },
   joker_c   = { file = "assets/characters/jester_violet.png",     attack = "throw", facing = "E", footY = 23 },
   creep   = { file = "assets/characters/slime.png",           attack = "attack", facing = "W", footY = 20, layout = "slime" },
@@ -84,11 +84,12 @@ local function addPromotionSprites()
       file = "assets/characters/cls_" .. c.id .. ".png",
       attack = c.attack or "sword",
       facing = "E",
-      footY = cav and 51 or 35,
+      footY = cav and 47 or 35,
+      topY = cav and (c.topY or 18) or nil,
       fw = cav and 80 or 56,
-      fh = cav and 64 or 48,
+      fh = cav and 56 or 48,
       layout = cav and "ew" or nil,
-      portrait = cav and { 46, 26, 24, 22 } or { 28, 16, 22, 22 },
+      portrait = cav and { 36, 30, 34, 26 } or { 28, 16, 22, 22 },
     }
   end
   DEFS.miniboss = {
@@ -358,10 +359,11 @@ function Sprites.spriteTop(entity, x, y)
   local kind = entity.sprite or entity.symbol or entity.kind
   local def = defFor(kind)
   local scale = (entity.visualScale or 1) * SCALE
-  -- Head is near the top of the opaque region; use a generous offset.
-  local body = (def.footY or 23) * scale
-  -- Use the real foot so bosses and cavalry put the bar above the sprite.
-  local top = y - body + 2 * scale
+  -- topY is the first pixel of the art. Without it, the bar assumes the
+  -- frame is full, which floats the bar above a smaller horse.
+  local foot = def.footY or 23
+  local body = foot - (def.topY or 0)
+  local top = y - body * scale + 2 * scale
   return math.floor(top + 0.5), (def.fw * scale)
 end
 

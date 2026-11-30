@@ -307,10 +307,12 @@ Symbols.growth = {
   scalePerLevel = 0.012,
   scaleCap = 0.28,
 }
+-- A small body bump only. The real awaken reward is the skill picked in
+-- src/imprints.lua, not this multiplier.
 Symbols.awakenTiers = {
-  [1] = { hp = 1.22, atk = 1.18, scale = 1.06 },
-  [2] = { hp = 1.40, atk = 1.32, scale = 1.10 },
-  [3] = { hp = 1.62, atk = 1.48, scale = 1.14 },
+  [1] = { hp = 1.08, atk = 1.06, scale = 1.03 },
+  [2] = { hp = 1.14, atk = 1.10, scale = 1.05 },
+  [3] = { hp = 1.20, atk = 1.14, scale = 1.07 },
 }
 Symbols.gates = {
   class1 = 6,

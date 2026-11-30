@@ -6,6 +6,7 @@ local Fonts = require "src.fonts"
 local Sprites = require "src.sprites"
 local Units = require "src.units"
 local Stage = require "src.stage"
+local Imprints = require "src.imprints"
 
 local Battle = {}
 
@@ -312,6 +313,13 @@ function Battle.restoreAfterBattle()
       u.flash = 0
       u.attackAnim = 0
       u.cd = 0.15
+      u.guardT = 0
+      u.imprintArm = nil
+      u.riposteArmed = false
+      u.hasteStacks = 0
+      u.sinceHit = 0
+      u.bannerT = 0
+      u.skillCd = 0.8
       Sprites.play(u, "idle", true)
       u.facing = "E"
       u.animT = love.math.random() * 0.4
@@ -343,6 +351,13 @@ function Battle.start(wave)
       u.pending, u.struck = nil, false
       u.target = nil
       u.dash = 0
+      u.guardT = 0
+      u.imprintArm = nil
+      u.riposteArmed = false
+      u.hasteStacks = 0
+      u.sinceHit = 0
+      u.bannerT = 0
+      u.skillCd = 0.6 + love.math.random() * 0.4
       Units.applyStats(u, { keepRatio = true })
       Sprites.play(u, "idle", true)
       u.animT = love.math.random() * 0.5
@@ -361,14 +376,18 @@ local function playHit(kind)
   end
 end
 
-local function addFx(kind, x, y, color, text)
-  Battle.fx[#Battle.fx + 1] = {
+local function addFx(kind, x, y, color, text, extra)
+  local fx = {
     kind = kind, x = x, y = y,
     color = color or {1, 1, 1, 1},
     text = text,
     age = 0,
-    life = (kind == "dmg" and 0.55) or (kind == "spark" and 0.28) or 0.28,
+    life = (kind == "dmg" and 0.55) or (kind == "skill" and 0.9) or (kind == "wave" and 0.28) or (kind == "ring" and 0.35) or (kind == "spark" and 0.28) or 0.28,
   }
+  if extra then
+    for k, v in pairs(extra) do fx[k] = v end
+  end
+  Battle.fx[#Battle.fx + 1] = fx
 end
 
 local function auraMultiplier(unit)
@@ -386,6 +405,9 @@ end
 
 local function unitDamage(unit, target)
   local dmg = unit.atk * auraMultiplier(unit)
+  if (unit.bannerT or 0) > 0 then
+    dmg = dmg * (1 + (unit.bannerMul or 0))
+  end
   local every = unit.chargeEvery or 0
   local charged = false
   if every > 0 and ((unit.hits or 0) + 1) % every == 0 then
@@ -451,6 +473,15 @@ local function hurtEnemy(e, dmg, src)
     e.slowT = math.max(e.slowT or 0, src.slowTime)
     e.slowMul = src.slowMul or 0.55
   end
+  if src and src.imprint and src.imprint.id == "joker" then
+    local weak = Imprints.tryWeaken(src.imprint, love.math.random())
+    if weak and e.alive then
+      e.weakT = math.max(e.weakT or 0, weak.dur)
+      e.weakAtk = weak.atk
+      e.weakSpd = weak.spd
+      addFx("skill", e.x, e.y - 46, {0.75, 0.45, 1, 1}, "削弱")
+    end
+  end
   if e.hp <= 0 then
     e.alive = false
     e.hp = 0
@@ -458,6 +489,10 @@ local function hurtEnemy(e, dmg, src)
     e.pending = nil
     Sprites.play(e, "death", true)
     addFx("burst", e.x, e.y, e.color)
+    if src and src.alive and src.imprint and src.imprint.id == "cavalry" then
+      src.imprintArm = "cavalry"
+      addFx("skill", src.x, src.y - 48, {1, 0.72, 0.28, 1}, "追猎")
+    end
   elseif not e.pending then
     Sprites.play(e, "hurt", true)
   end
@@ -479,8 +514,24 @@ end
 
 local function hurtUnit(u, dmg, src)
   if not u or not u.alive then return end
+  if (u.guardT or 0) > 0 then
+    local raw = dmg
+    dmg = dmg * (u.guardBlock or 0.35)
+    addFx("skill", u.x, u.y - 52, {0.55, 0.8, 1, 1}, "格挡")
+    if src and src.alive and (u.guardReflect or 0) > 0 and not src.reflecting then
+      src.reflecting = true
+      hurtEnemy(src, raw * u.guardReflect, nil)
+      src.reflecting = nil
+    end
+  end
+  if src and src.x and src.x >= (u.x or 0) - 8 then
+    dmg = dmg * Imprints.frontFactor(u)
+  end
   dmg = dmg * guardFactor(u)
   u.hp = u.hp - dmg
+  if dmg > 0 and Imprints.boonValue(u, "riposte") > 0 then
+    u.riposteArmed = true
+  end
   u.flash = 0.18
   u.kbX = (u.kbX or 0) - 5
   addFx("dmg", u.x, u.y - 36, {1, 0.45, 0.4, 1}, "-" .. tostring(math.floor(dmg + 0.5)))
@@ -626,12 +677,12 @@ local function meleeFrontX()
   return best
 end
 
-local function spawnProjectile(unit, target, dmg)
+local function spawnProjectile(unit, target, dmg, extra)
   local muzzleX, muzzleY = 16, -22
   if unit.symbol == "mage" then muzzleY = -26 end
   if unit.symbol == "joker" then muzzleY = -20 end
   local dir = (target.x >= unit.x) and 1 or -1
-  Battle.projectiles[#Battle.projectiles + 1] = {
+  local proj = {
     x = unit.x + muzzleX * dir,
     y = unit.y + muzzleY,
     target = target,
@@ -645,6 +696,14 @@ local function spawnProjectile(unit, target, dmg)
     slowTime = unit.slowTime,
     alive = true,
   }
+  if extra then
+    if extra.splashR then proj.imprintSplashR = extra.splashR end
+    if extra.splashRatio then proj.imprintSplashRatio = extra.splashRatio end
+    if extra.slowMul then proj.slowMul = extra.slowMul end
+    if extra.slowTime then proj.slowTime = extra.slowTime end
+    if extra.aoe then proj.aoe = extra.aoe end
+  end
+  Battle.projectiles[#Battle.projectiles + 1] = proj
 end
 
 local extraMeleeHits
@@ -708,6 +767,76 @@ local function deliverStrike(unit)
       end
     end
   end
+  local notes = p.notes
+  if notes then
+    if notes.consumed then
+      addFx("skill", unit.x, unit.y - 58, {1, 0.86, 0.35, 1}, notes.consumed)
+    end
+    if notes.riposte then
+      addFx("skill", unit.x, unit.y - 74, {1, 0.55, 0.32, 1}, "还击")
+    end
+    if notes.huntProc then
+      addFx("skill", (target and target.x) or unit.x, ((target and target.y) or unit.y) - 30, {1, 0.35, 0.3, 1}, "猎血")
+    end
+    local function otherEnemy()
+      local best, bestD = nil, 1e12
+      for _, e in ipairs(Battle.enemies) do
+        if e.alive and e ~= target and inRange(unit, e) then
+          local d = U.dist(unit.x, unit.y, e.x, e.y)
+          if d < bestD then best, bestD = e, d end
+        end
+      end
+      return best
+    end
+    if notes.spear then
+      local e = otherEnemy()
+      local ratio = notes.spearRatio or 0.55
+      if unit.melee then
+        if e then hurtEnemy(e, dmg * ratio, unit)
+        elseif target and target.alive then hurtEnemy(target, dmg * ratio, unit) end
+      elseif e then
+        spawnProjectile(unit, e, dmg * ratio)
+      elseif target and target.alive then
+        spawnProjectile(unit, target, dmg * ratio)
+      end
+      addFx("skill", unit.x, unit.y - 40, {1, 0.62, 0.25, 1}, "贯刺")
+    end
+    if notes.bow then
+      local e = otherEnemy() or (target and target.alive and target or nil)
+      local ratio = notes.bowRatio or 0.75
+      if e then
+        if unit.melee then hurtEnemy(e, dmg * ratio, unit) else spawnProjectile(unit, e, dmg * ratio) end
+      end
+      addFx("skill", unit.x, unit.y - 40, {0.55, 0.95, 0.45, 1}, "连珠")
+    end
+    if (notes.cleave or 0) > 0 then
+      local e = otherEnemy()
+      if e then
+        local hit = dmg * notes.cleave
+        if unit.melee then hurtEnemy(e, hit, unit) else spawnProjectile(unit, e, hit) end
+        addFx("skill", e.x, e.y - 24, {0.95, 0.85, 0.4, 1}, "余波")
+      end
+    end
+    if not unit.melee and target and (notes.splashR or 0) > 0 then
+      local list = Battle.projectiles
+      local last = list[#list]
+      if last and last.src == unit and last.target == target then
+        last.imprintSplashR = notes.splashR
+        last.imprintSplashRatio = notes.splashRatio or 0.3
+      end
+    elseif unit.melee and target and (notes.splashR or 0) > 0 then
+      local r = notes.splashR
+      for _, e in ipairs(Battle.enemies) do
+        if e.alive and e ~= target and U.dist2(e.x, e.y, target.x, target.y) <= r * r then
+          hurtEnemy(e, dmg * (notes.splashRatio or 0.3), unit)
+        end
+      end
+      addFx("ring", target.x, target.y, {0.7, 0.4, 1, 1}, nil, { r = 8, grow = r * 0.4 })
+    end
+    if notes.armShield then
+      unit.imprintArm = "shield"
+    end
+  end
 end
 
 function extraMeleeHits(unit, target, dmg)
@@ -734,13 +863,283 @@ end
 local function fireOrStrike(unit, target)
   unit.attackAnim = Sprites.animDuration(unit.sprite or unit.symbol, Sprites.attackName(unit.sprite or unit.symbol))
   unit.hits = (unit.hits or 0) + 1
+  local notes = Imprints.prepareStrike(unit, love.math.random())
   local dmg, charged = unitDamage(unit, target)
-  unit.pending = { target = target, dmg = dmg, charged = charged }
+  dmg = dmg * (notes.mul or 1)
+  if (notes.hunt or 0) > 0 and target and target.maxHp and target.maxHp > 0
+      and (target.hp / target.maxHp) <= 0.45 then
+    dmg = dmg * (1 + notes.hunt)
+    notes.huntProc = true
+  end
+  if notes.hasteMax then
+    unit.hasteStacks = math.min(notes.hasteMax, (unit.hasteStacks or 0) + 1)
+    unit.sinceHit = 0
+  end
+  unit.basicCount = (unit.basicCount or 0) + 1
+  unit.pending = { target = target, dmg = dmg, charged = charged, notes = notes }
   unit.struck = false
   Sprites.play(unit, Sprites.attackName(unit.sprite or unit.symbol), true)
   local face = U.facing8(target.x - unit.x, target.y - unit.y)
   if face then unit.facing = face end
 end
+
+local function enemiesIn(x, y, radius)
+  local t = {}
+  local r2 = radius * radius
+  for _, e in ipairs(Battle.enemies) do
+    if e.alive and U.dist2(e.x, e.y, x, y) <= r2 then
+      t[#t + 1] = e
+    end
+  end
+  return t
+end
+
+local function castActive(unit)
+  local a = unit and unit.active
+  if not a or not unit.alive then return false end
+  local target = (unit.target and unit.target.alive and inRange(unit, unit.target)) and unit.target or nil
+  if not target then
+    local best, bestD = nil, 1e12
+    for _, e in ipairs(Battle.enemies) do
+      if e.alive and inRange(unit, e) then
+        local d = U.dist(unit.x, unit.y, e.x, e.y)
+        if d < bestD then best, bestD = e, d end
+      end
+    end
+    target = best
+  end
+  local kind = a.kind
+  local needsTarget = kind == "heavy" or kind == "thrust" or kind == "snipe" or kind == "nova" or kind == "volley" or kind == "shock"
+  if needsTarget and not target and kind ~= "shock" and kind ~= "slam" then
+    if kind ~= "guard" and kind ~= "shelter" and kind ~= "banner" and kind ~= "mend" then
+      return false
+    end
+  end
+  if (kind == "heavy" or kind == "thrust" or kind == "snipe" or kind == "nova" or kind == "volley") and not target then
+    return false
+  end
+  if kind == "shock" then
+    local any = false
+    for _, e in ipairs(Battle.enemies) do
+      if e.alive and e.x >= unit.x - 20 then any = true break end
+    end
+    if not any then return false end
+  end
+  if kind == "slam" or kind == "guard" or kind == "shelter" then
+    local any = false
+    for _, e in ipairs(Battle.enemies) do
+      if e.alive then any = true break end
+    end
+    if not any then return false end
+  end
+
+  local power = a.power or 1
+  local color = unit.color or {1, 0.85, 0.3, 1}
+  addFx("skill", unit.x, unit.y - 64, {1, 0.92, 0.45, 1}, a.name)
+  unit.lastSkill = a.name
+
+  if kind == "guard" or kind == "shelter" then
+    unit.guardT = a.dur or 2.2
+    unit.guardBlock = a.block or 0.3
+    unit.guardReflect = a.reflect or 0
+    addFx("ring", unit.x, unit.y, {0.45, 0.75, 1, 1}, nil, { r = 10, grow = 28 })
+    if (a.slam or 0) > 0 then
+      for _, e in ipairs(enemiesIn(unit.x, unit.y, a.slam)) do
+        hurtEnemy(e, unit.atk * 0.6, unit)
+      end
+    end
+    if kind == "shelter" then
+      local radius = a.radius or 120
+      for _, ally in ipairs(Battle.units) do
+        if ally.alive and U.dist(ally.x, ally.y, unit.x, unit.y) <= radius then
+          ally.guardT = math.max(ally.guardT or 0, a.dur or 2.2)
+          ally.guardBlock = math.min(ally.guardBlock or 1, a.allyBlock or 0.6)
+          ally.guardReflect = ally.guardReflect or 0
+        end
+      end
+    end
+    return true
+  end
+
+  if kind == "shock" then
+    local length = a.length or 150
+    local width = a.width or 36
+    local dir = 1
+    addFx("wave", unit.x, unit.y - 10, color, nil, { len = length, dir = dir, width = width })
+    for _, e in ipairs(Battle.enemies) do
+      if e.alive and e.x >= unit.x - 12 and e.x <= unit.x + length and math.abs(e.y - unit.y) <= width then
+        local dmg = unit.atk * power
+        if a.pierce and ((e.maxHp or 0) >= 70 or e.kind == "brute" or e.kind == "boss" or e.kind == "miniboss" or e.rank) then
+          dmg = dmg * 1.45
+        end
+        hurtEnemy(e, dmg, unit)
+        e.kbX = (e.kbX or 0) + 18
+      end
+    end
+    unit.dash = 0.1
+    return true
+  end
+
+  if kind == "slam" then
+    local radius = a.radius or 80
+    addFx("ring", unit.x, unit.y, {0.85, 0.55, 0.2, 1}, nil, { r = 12, grow = radius * 0.7 })
+    for _, e in ipairs(enemiesIn(unit.x, unit.y, radius)) do
+      hurtEnemy(e, unit.atk * power, unit)
+      e.kbX = (e.kbX or 0) + 10
+    end
+    return true
+  end
+
+  if kind == "heavy" then
+    local dmg = unit.atk * power
+    if a.bonusHp and target.maxHp and target.maxHp > 0 and (target.hp / target.maxHp) >= (a.bonusHp) then
+      dmg = dmg * 1.45
+    end
+    hurtEnemy(target, dmg, nil)
+    if (a.lifesteal or 0) > 0 and unit.alive then
+      local heal = dmg * a.lifesteal
+      unit.hp = math.min(unit.maxHp, unit.hp + heal)
+      addFx("dmg", unit.x, unit.y - 36, {0.45, 1, 0.55, 1}, "+" .. tostring(math.floor(heal + 0.5)))
+    end
+    if (a.bleed or 0) > 0 and target.alive then
+      target.bleedT = 3.2
+      target.bleedDps = unit.atk * a.bleed
+      target.bleedSrc = unit
+      addFx("skill", target.x, target.y - 20, {0.9, 0.2, 0.2, 1}, "流血")
+    end
+    if (a.guard or 0) > 0 then
+      unit.guardT = a.guard
+      unit.guardBlock = a.block or 0.5
+      unit.guardReflect = unit.reflect or 0
+    end
+    return true
+  end
+
+  if kind == "thrust" then
+    local nx, ny, d = U.norm((target.x or unit.x) - unit.x, (target.y or unit.y) - unit.y)
+    local dash = a.dash or 14
+    if d > 4 then
+      unit.x = unit.x + nx * dash
+      unit.y = unit.y + ny * math.min(8, dash * 0.35)
+    end
+    local hits = a.count or 1
+    for _ = 1, hits do
+      if target.alive then
+        hurtEnemy(target, unit.atk * power, unit)
+      end
+    end
+    return true
+  end
+
+  if kind == "volley" then
+    local count = a.count or 3
+    local used = {}
+    local shots = 0
+    local function launch(e, ratio)
+      if not e then return end
+      spawnProjectile(unit, e, unit.atk * power * (ratio or 1), a.pierce and { } or nil)
+      shots = shots + 1
+    end
+    launch(target, 1)
+    used[target] = true
+    while shots < count do
+      local e = nil
+      local bestD = 1e12
+      for _, cand in ipairs(Battle.enemies) do
+        if cand.alive and not used[cand] and inRange(unit, cand) then
+          local dist = U.dist(unit.x, unit.y, cand.x, cand.y)
+          if dist < bestD then e, bestD = cand, dist end
+        end
+      end
+      if e then
+        used[e] = true
+        launch(e, 0.9)
+      elseif target and target.alive then
+        launch(target, 0.7)
+      else
+        break
+      end
+    end
+    return shots > 0
+  end
+
+  if kind == "snipe" then
+    local aim = target
+    if a.low then
+      local bestRatio = 2
+      for _, e in ipairs(Battle.enemies) do
+        if e.alive and inRange(unit, e) and e.maxHp and e.maxHp > 0 then
+          local ratio = e.hp / e.maxHp
+          if ratio < bestRatio then aim, bestRatio = e, ratio end
+        end
+      end
+    end
+    if not aim then return false end
+    local dmg = unit.atk * power
+    if a.low and aim.maxHp and aim.maxHp > 0 and (aim.hp / aim.maxHp) <= 0.5 then
+      dmg = dmg * 1.35
+    end
+    if unit.melee then
+      hurtEnemy(aim, dmg, unit)
+    else
+      spawnProjectile(unit, aim, dmg, {
+        slowMul = a.slowMul, slowTime = a.slowTime,
+      })
+    end
+    return true
+  end
+
+  if kind == "nova" then
+    local x, y = target.x, target.y
+    local radius = a.radius or 90
+    addFx("ring", x, y, color, nil, { r = 8, grow = radius * 0.65 })
+    for _, e in ipairs(enemiesIn(x, y, radius)) do
+      hurtEnemy(e, unit.atk * power, unit)
+      if a.slowTime then
+        e.slowT = math.max(e.slowT or 0, a.slowTime)
+        e.slowMul = a.slowMul or 0.55
+      end
+    end
+    return true
+  end
+
+  if kind == "banner" then
+    local radius = a.radius or 150
+    local dur = a.dur or 4
+    addFx("ring", unit.x, unit.y, {1, 0.8, 0.25, 1}, nil, { r = 16, grow = radius * 0.45 })
+    for _, ally in ipairs(Battle.units) do
+      if ally.alive and U.dist(ally.x, ally.y, unit.x, unit.y) <= radius then
+        ally.bannerT = math.max(ally.bannerT or 0, dur)
+        ally.bannerMul = math.max(ally.bannerMul or 0, a.power or 0.3)
+      end
+    end
+    if (a.slam or 0) > 0 then
+      for _, e in ipairs(enemiesIn(unit.x, unit.y, a.slam)) do
+        hurtEnemy(e, unit.atk * 0.5, unit)
+      end
+    end
+    return true
+  end
+
+  if kind == "mend" then
+    local ally, lowest = unit, (unit.maxHp and unit.maxHp > 0) and (unit.hp / unit.maxHp) or 1
+    for _, u in ipairs(Battle.units) do
+      if u.alive and u.maxHp and u.maxHp > 0 then
+        local ratio = u.hp / u.maxHp
+        if ratio < lowest then ally, lowest = u, ratio end
+      end
+    end
+    local heal = unit.atk * (a.power or 2)
+    ally.hp = math.min(ally.maxHp, (ally.hp or 0) + heal)
+    addFx("dmg", ally.x, ally.y - 36, {0.45, 1, 0.55, 1}, "+" .. tostring(math.floor(heal + 0.5)))
+    addFx("ring", ally.x, ally.y, {0.4, 1, 0.55, 1}, nil, { r = 8, grow = 22 })
+    return true
+  end
+
+  return false
+end
+
+Battle.castActive = castActive
 
 local function busyAnim(u)
   if not u.anim then return false end
@@ -890,6 +1289,7 @@ local function steerEnemy(e, dt)
     if e.slowT <= 0 then e.slowMul = 1 end
   end
   local spd = (e.speed or 50) * ((e.slowT and e.slowT > 0) and (e.slowMul or 1) or 1)
+  if (e.weakT or 0) > 0 then spd = spd * (e.weakSpd or 1) end
 
   -- Engage a nearby unit, or walk toward the leak line (with a slip-around for runners).
   if not e.locked then
@@ -988,7 +1388,8 @@ local function tickAnims(dt)
       e.pending = nil
       e.struck = true
       if t and t.alive then
-        hurtUnit(t, e.atk, e)
+        local atk = e.atk * (((e.weakT or 0) > 0) and (e.weakAtk or 1) or 1)
+        hurtUnit(t, atk, e)
         if (e.splash or 0) > 0 then
           for _, u in ipairs(Battle.units) do
             if u.alive and u ~= t and U.dist(u.x, u.y, t.x, t.y) <= e.splash then
@@ -1016,7 +1417,7 @@ function Battle.update(dt)
   for i = #Battle.fx, 1, -1 do
     local f = Battle.fx[i]
     f.age = f.age + dt
-    if f.kind == "dmg" then f.y = f.y - 28 * dt end
+    if f.kind == "dmg" or f.kind == "skill" then f.y = f.y - 22 * dt end
     if f.age >= f.life then table.remove(Battle.fx, i) end
   end
 
@@ -1056,6 +1457,15 @@ function Battle.update(dt)
   for _, e in ipairs(Battle.enemies) do
     if e.alive then
       e.bob = (e.bob or 0) + dt * 6
+      if (e.weakT or 0) > 0 then
+        e.weakT = e.weakT - dt
+        if e.weakT <= 0 then e.weakAtk, e.weakSpd = 1, 1 end
+      end
+      if (e.bleedT or 0) > 0 then
+        e.bleedT = e.bleedT - dt
+        hurtEnemy(e, (e.bleedDps or 0) * dt, e.bleedSrc)
+      end
+      if e.alive then
       steerEnemy(e, dt)
       if e.alive and e.x <= T.baseHitX then
         e.alive = false
@@ -1073,6 +1483,7 @@ function Battle.update(dt)
           return
         end
       end
+      end
     end
   end
 
@@ -1080,11 +1491,27 @@ function Battle.update(dt)
     if u.alive then
       steerUnit(u, dt)
       u.cd = (u.cd or 0) - dt
+      u.sinceHit = (u.sinceHit or 0) + dt
+      if (u.guardT or 0) > 0 then u.guardT = u.guardT - dt end
+      if (u.bannerT or 0) > 0 then u.bannerT = u.bannerT - dt end
+      if (u.hasteStacks or 0) > 0 and (u.sinceHit or 0) > 2.4 then
+        u.hasteStacks = 0
+      end
+      if u.active then
+        u.skillCd = (u.skillCd or 0) - dt
+        if u.skillCd <= 0 and not u.pending then
+          if castActive(u) then
+            u.skillCd = u.active.cd or 8
+          else
+            u.skillCd = 0.3
+          end
+        end
+      end
       if u.cd <= 0 and not u.pending then
         local t = (u.target and u.target.alive) and u.target or nil
         if t and inRange(u, t) then
-          u.cd = u.period
           fireOrStrike(u, t)
+          u.cd = (u.period or 1) * Imprints.hasteFactor(u)
         else
           u.cd = 0.08
         end
@@ -1114,6 +1541,14 @@ function Battle.update(dt)
               end
             end
           end
+        end
+        if p.imprintSplashR and p.imprintSplashR > 0 then
+          for _, e in ipairs(Battle.enemies) do
+            if e.alive and e ~= t and U.dist2(e.x, e.y, t.x, t.y) <= p.imprintSplashR * p.imprintSplashR then
+              hurtEnemy(e, p.damage * (p.imprintSplashRatio or 0.3), p.src)
+            end
+          end
+          addFx("ring", t.x, t.y, {0.72, 0.42, 1, 1}, nil, { r = 6, grow = (p.imprintSplashR or 20) * 0.35 })
         end
         table.remove(Battle.projectiles, i)
       else
@@ -1384,6 +1819,27 @@ function Battle.drawField()
     elseif fx.kind == "burst" then
       love.graphics.setColor(fx.color[1], fx.color[2], fx.color[3], 0.45 * a)
       love.graphics.circle("fill", fx.x, fx.y, 6 + tt * 14)
+    elseif fx.kind == "skill" and fx.text then
+      love.graphics.setFont(Fonts.smallB)
+      love.graphics.setColor(0, 0, 0, 0.55 * a)
+      local tw = Fonts.smallB:getWidth(fx.text)
+      love.graphics.print(fx.text, fx.x - tw * 0.5 + 1, fx.y + 1)
+      love.graphics.setColor(fx.color[1], fx.color[2], fx.color[3], a)
+      love.graphics.print(fx.text, fx.x - tw * 0.5, fx.y)
+    elseif fx.kind == "ring" then
+      love.graphics.setLineWidth(2)
+      love.graphics.setColor(fx.color[1], fx.color[2], fx.color[3], 0.85 * a)
+      love.graphics.circle("line", fx.x, fx.y, (fx.r or 12) + tt * (fx.grow or 24))
+    elseif fx.kind == "wave" then
+      local dir = fx.dir or 1
+      local len = (fx.len or 120) * (0.35 + tt * 0.65)
+      local w = fx.width or 28
+      love.graphics.setColor(fx.color[1], fx.color[2], fx.color[3], 0.45 * a)
+      if dir >= 0 then
+        love.graphics.rectangle("fill", fx.x, fx.y - w * 0.5, len, w)
+      else
+        love.graphics.rectangle("fill", fx.x - len, fx.y - w * 0.5, len, w)
+      end
     end
   end
 

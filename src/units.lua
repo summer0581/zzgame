@@ -1,7 +1,12 @@
 local Symbols = require "src.symbols"
 local T = require "src.theme"
+local Imprints = require "src.imprints"
 
 local Units = {}
+
+function Units.imprintDef(id)
+  return Imprints.def(id)
+end
 
 function Units.classDef(classId)
   return classId and Symbols.classes[classId] or nil
@@ -56,12 +61,21 @@ function Units.roleText(u)
 end
 
 function Units.stackKey(u)
-  return string.format("%s|%d|%d|%s|%d",
+  local imp = u.imprint
+  local impKey = imp and ((imp.id or "?") .. ":" .. tostring(imp.level or 1)) or "-"
+  local picks = {}
+  for i = 1, 3 do
+    local p = u.awakenPicks and u.awakenPicks[i]
+    picks[i] = p and p.id or "-"
+  end
+  return string.format("%s|%d|%d|%s|%d|%s|%s",
     u.symbol or "?",
     u.level or 1,
     u.classTier or 0,
     u.classId or "-",
-    u.awakenTier or 0)
+    u.awakenTier or 0,
+    impKey,
+    table.concat(picks, ","))
 end
 
 function Units.syncDerived(u)
@@ -216,6 +230,8 @@ function Units.applyStats(u, opts)
   u.guardMul = s.guardMul
   u.healAlly = s.healAlly
   u.color = s.color
+  local c = u.classId and Symbols.classes[u.classId]
+  u.active = c and c.active or nil
   u.name = Units.displayName(u)
   u.sprite = Units.spriteOf(u)
   return u
@@ -246,12 +262,32 @@ function Units.newRecord(symbol, opts)
     local c = Symbols.classBySymbol[symbol]
     if c then classId = c.id end
   end
+  local picks = nil
+  if opts.awakenPicks then
+    picks = {}
+    for i = 1, 3 do
+      local p = opts.awakenPicks[i]
+      if p then
+        picks[i] = { id = p.id, value = p.value, text = p.text, name = p.name }
+      end
+    end
+  end
+  local imprint = nil
+  if opts.imprint then
+    if type(opts.imprint) == "string" then
+      imprint = { id = opts.imprint, level = opts.imprintLevel or 1 }
+    else
+      imprint = { id = opts.imprint.id, level = opts.imprint.level or 1 }
+    end
+  end
   local u = {
     symbol = symbol,
     level = level,
     classTier = classTier or 0,
     classId = classId,
     awakenTier = awakenTier or 0,
+    awakenPicks = picks,
+    imprint = imprint,
   }
   Units.applyStats(u, { fill = true })
   if opts.hp then
@@ -266,6 +302,8 @@ function Units.copyRecord(u)
     classTier = u.classTier,
     classId = u.classId,
     awakenTier = u.awakenTier,
+    awakenPicks = u.awakenPicks,
+    imprint = u.imprint,
     hp = u.hp,
   })
 end
@@ -295,10 +333,11 @@ end
 function Units.mergeInto(keep, consumed, _kind)
   local add = math.max(1, (consumed and consumed.level) or 1)
   keep.level = (keep.level or 1) + add
+  local report = Imprints.absorb(keep, consumed)
   Units.applyStats(keep, { fill = true })
   keep.name = Units.displayName(keep)
   keep.sprite = Units.spriteOf(keep)
-  return keep
+  return keep, report
 end
 
 function Units.canClassChange(u)
@@ -379,16 +418,35 @@ function Units.secondClass(u, classId)
   return Units.applyClass(u, classId)
 end
 
-function Units.awaken(u)
+function Units.awakenOptions(u)
+  if not Units.canAwaken(u) then return {} end
+  local tier = (u.awakenTier or 0) + 1
+  return Imprints.offerForTier(tier) or {}
+end
+
+function Units.awaken(u, boonId)
   if not u then return nil, "无法觉醒" end
   local need = Units.nextAwakenLevel(u)
   if not need then return nil, "已经完成三次觉醒" end
   if (u.level or 1) < need then
     return nil, "需要 " .. need .. " 级才能觉醒"
   end
-  u.awakenTier = (u.awakenTier or 0) + 1
+  local tier = (u.awakenTier or 0) + 1
+  local picked = Imprints.findOffer(tier, boonId)
+  if not picked then
+    return nil, "请从三个觉醒里选一个"
+  end
+  local boon = Imprints.boons[picked.id]
+  u.awakenTier = tier
+  u.awakenPicks = u.awakenPicks or {}
+  u.awakenPicks[tier] = {
+    id = picked.id,
+    value = picked.value,
+    text = picked.text,
+    name = boon and boon.name or picked.id,
+  }
   Units.applyStats(u, { fill = true })
-  return u.awakenTier
+  return u.awakenTier, u.awakenPicks[tier]
 end
 
 function Units.isMelee(u)
@@ -405,7 +463,46 @@ function Units.speedText(u)
   return tostring(math.floor((u and u.speed or 0) + 0.5))
 end
 
--- Plain-language skill / passive lines for the stat panel and 图鉴.
+function Units.imprintLines(u)
+  local lines = {}
+  if u and u.imprint and Imprints.def(u.imprint.id) then
+    lines[#lines + 1] = Imprints.label(u.imprint) .. "：" .. Imprints.effectText(u.imprint)
+  else
+    lines[#lines + 1] = "无。合成时会传入被吸收单位的兵种刻印。"
+  end
+  lines[#lines + 1] = Imprints.slotNote
+  return lines
+end
+
+function Units.activeLines(u)
+  local lines = {}
+  local a = u and u.active
+  if a then
+    lines[#lines + 1] = "「" .. a.name .. "」" .. (a.text or "")
+  elseif u and u.symbol == "joker" then
+    lines[#lines + 1] = "1 级没有主动技能，光环仍在。6 级转职后获得主动技能。"
+  else
+    lines[#lines + 1] = "1 级没有主动技能。6 级转职后获得，14 级换成更强的一版。"
+  end
+  return lines
+end
+
+function Units.awakenLines(u)
+  local lines = {}
+  local names = { "一阶", "二阶", "三阶" }
+  local gates = Symbols.gates.awaken
+  for i = 1, 3 do
+    local p = u and u.awakenPicks and u.awakenPicks[i]
+    if p then
+      lines[#lines + 1] = names[i] .. "「" .. (p.name or p.id) .. "」：" .. (p.text or "")
+    else
+      lines[#lines + 1] = names[i] .. "（" .. gates[i] .. " 级）：未选择"
+    end
+  end
+  return lines
+end
+
+-- Plain-language skill / passive lines for the stat panel and tests.
 function Units.skillLines(u)
   local lines = {}
   if not u then return lines end
@@ -413,10 +510,9 @@ function Units.skillLines(u)
   if def and def.hint then
     lines[#lines + 1] = def.hint
   end
-  lines[#lines + 1] = string.format(
-    "%d 级：每升 1 级，生命和攻击提高。合成会把被吃掉单位的等级加进来。",
-    u.level or 1
-  )
+  for _, line in ipairs(Units.imprintLines(u)) do lines[#lines + 1] = line end
+  for _, line in ipairs(Units.activeLines(u)) do lines[#lines + 1] = line end
+  for _, line in ipairs(Units.awakenLines(u)) do lines[#lines + 1] = line end
   local gates = Symbols.gates
   local c = u.classId and Symbols.classes[u.classId]
   if (u.classTier or 0) >= 2 and c then
@@ -433,16 +529,10 @@ function Units.skillLines(u)
   else
     lines[#lines + 1] = gates.class1 .. " 级可选一次转职，" .. gates.class2 .. " 级再选一次"
   end
-  local awakenTier = u.awakenTier or 0
-  if awakenTier >= 3 then
-    lines[#lines + 1] = "三次觉醒：生命、攻击和技能都已到当前上限，带有金色光环"
-  elseif awakenTier >= 1 then
-    lines[#lines + 1] = "觉醒 " .. awakenTier .. " 次：生命、攻击和技能已强化，带有金色光环"
-  end
   local nextAwaken = Units.nextAwakenLevel(u)
   if nextAwaken then
     if (u.level or 1) >= nextAwaken then
-      lines[#lines + 1] = "已到 " .. nextAwaken .. " 级，可以觉醒"
+      lines[#lines + 1] = "已到 " .. nextAwaken .. " 级，可以从三个觉醒里选一个"
     else
       lines[#lines + 1] = nextAwaken .. " 级可进行下一次觉醒（30 / 60 / 90）"
     end
@@ -529,8 +619,11 @@ function Units.codexEntries()
     else
       e.classPath = "该兵种没有转职。"
     end
-    e.awakenPath = "觉醒门槛 " .. table.concat(Symbols.gates.awaken, " / ")
-      .. " 级。每次觉醒强化生命、攻击和技能，并带有金色光环。合成本身不会直接觉醒。"
+    local seal = Imprints.bySymbol[def.id]
+    e.imprintName = seal and seal.name or nil
+    e.imprintText = seal and (seal.name .. "：" .. seal.summary) or nil
+    e.awakenPath = "觉醒 " .. table.concat(Symbols.gates.awaken, " / ")
+      .. " 级，每次从三个技能里选一个（临壁、还击、猎血、余波）。不是只加属性。"
     entries[#entries + 1] = e
   end
   return entries
