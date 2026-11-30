@@ -1,0 +1,141 @@
+local T = {}
+
+T.W = 1400
+T.H = 800
+
+T.bg         = {0.045, 0.055, 0.085}
+T.bgLift     = {0.07, 0.09, 0.13}
+T.panel      = {0.10, 0.12, 0.18, 0.96}
+T.panelInner = {0.07, 0.085, 0.125, 0.95}
+T.panelEdge  = {0.28, 0.24, 0.16, 1}
+T.gold       = {0.93, 0.76, 0.30}
+T.goldLight  = {0.99, 0.92, 0.62}
+T.goldDim    = {0.55, 0.42, 0.16}
+T.cream      = {0.94, 0.91, 0.84}
+T.muted      = {0.62, 0.64, 0.70}
+T.dim        = {0.40, 0.42, 0.48}
+T.line       = {0.22, 0.24, 0.32}
+T.felt       = {0.06, 0.16, 0.12}
+T.machine    = {0.11, 0.10, 0.14}
+T.machineRim = {0.78, 0.62, 0.28}
+T.cellBg     = {0.04, 0.045, 0.07}
+T.danger     = {0.90, 0.32, 0.30}
+T.success    = {0.42, 0.82, 0.52}
+T.accent     = {0.45, 0.78, 0.95}
+T.shadow     = {0, 0, 0, 0.45}
+T.path       = {0.16, 0.13, 0.09}
+T.grass      = {0.07, 0.14, 0.09}
+
+T.cell = 90
+T.gap  = 10
+T.boardRows = 2
+T.boardCols = 4
+T.tile = 84
+T.tileGapX = 18
+T.fieldCap = 8
+T.meleeRange = 58
+T.backGap = 80
+T.unitRadius = 18
+
+-- Computed in T.compute() so we can keep a single source of truth.
+function T.compute()
+  T.topH = 62
+
+  T.left = {x = 16, y = 70, w = 424, h = T.H - 86}
+
+  local gridW = 3 * T.cell + 2 * T.gap
+  local gridH = gridW
+  T.gridW = gridW
+  T.gridH = gridH
+  T.gridX = T.left.x + (T.left.w - gridW) * 0.5
+  T.gridY = 112
+
+  local btnY = T.gridY + T.gridH + 38
+  T.spinBtn  = {x = T.left.x + 14,  y = btnY, w = 196, h = 64}
+  T.fightBtn = {x = T.left.x + 218, y = btnY, w = 192, h = 64}
+  -- 下一波 / 重新开始 sit in the same slot as 迎战 during those modes,
+  -- and also as large overlay buttons.
+  T.waveBtn    = {x = T.left.x + 218, y = btnY, w = 192, h = 64}
+  T.restartBtn = {x = T.W * 0.5 - 110, y = T.H * 0.5 + 48, w = 220, h = 56}
+  T.nextBtn    = {x = T.W * 0.5 - 110, y = T.H * 0.5 + 48, w = 220, h = 56}
+
+  T.field = {x = 452, y = 70, w = 932, h = 548}
+  T.bench = {x = 452, y = 628, w = 932, h = 156}
+
+  local midY = T.field.y + T.field.h * 0.58
+
+  local laneGap = 88
+  -- tileRect still uses laneY as the top of a click pad; feet sit near the bottom of the pad.
+  T.laneY = {
+    midY - T.tile - laneGap * 0.5,
+    midY + laneGap * 0.5,
+  }
+  T.laneCenterY = {
+    T.laneY[1] + T.tile * 0.78,
+    T.laneY[2] + T.tile * 0.78,
+  }
+
+  -- Leftmost leak line: enemies that cross it deduct one life. No building sits here.
+  T.baseHitX = T.field.x + 22
+  T.spawnX = T.field.x + T.field.w - 36
+
+  local boardW = T.boardCols * T.tile + (T.boardCols - 1) * T.tileGapX
+  T.boardX = T.baseHitX + 14
+  T.boardW = boardW
+  T.pathX0 = T.boardX + boardW + 8
+
+  -- Ranged attack range is 40% of the battlefield width (a consistent, visible limit).
+  T.rangedRange = math.floor(T.field.w * 0.40)
+
+  -- Left-side deployment zone (prep only). Combat units may later walk out of it.
+  -- It starts just right of the leak line so the old keep width is playable space.
+  local deployLeft = T.baseHitX + 14
+  local deployRightLimit = T.field.x + T.field.w - 8
+  T.deploy = {
+    x = deployLeft,
+    y = T.field.y + 48,
+    w = math.floor((deployRightLimit - deployLeft) * 0.42),
+    h = T.field.h - 96,
+  }
+
+  -- Walkable combat arena (inside the field, clear of the leak line and edges).
+  T.arena = {
+    x = T.baseHitX + 8,
+    y = T.field.y + 52,
+    w = T.spawnX - (T.baseHitX + 8) - 4,
+    h = T.field.h - 108,
+  }
+
+  T.spriteScale = 4
+
+  -- Top-bar anchors for floaters / HUD
+  T.goldAnchor = {x = 430, y = 18}
+  T.hpAnchor   = {x = 860, y = 18}
+end
+
+function T.tileRect(col, row)
+  -- col 1 = front (right, closer to the path); col 4 = back (left, by the base)
+  local x = T.boardX + (T.boardCols - col) * (T.tile + T.tileGapX)
+  local y = T.laneY[row]
+  return x, y, T.tile, T.tile
+end
+
+function T.tileCenter(col, row)
+  local x, y, w, h = T.tileRect(col, row)
+  return x + w * 0.5, T.laneCenterY[row]
+end
+
+function T.cellRect(col, row)
+  local x = T.gridX + (col - 1) * (T.cell + T.gap)
+  local y = T.gridY + (row - 1) * (T.cell + T.gap)
+  return x, y, T.cell, T.cell
+end
+
+function T.cellCenter(col, row)
+  local x, y, w, h = T.cellRect(col, row)
+  return x + w * 0.5, y + h * 0.5
+end
+
+T.compute()
+
+return T

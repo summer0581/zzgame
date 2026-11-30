@@ -1,0 +1,1094 @@
+local T = require "src.theme"
+local U = require "src.utils"
+local Fonts = require "src.fonts"
+local Symbols = require "src.symbols"
+local Game = require "src.game"
+local Reels = require "src.reels"
+local Audio = require "src.audio"
+local Battle = require "src.battle"
+local Units = require "src.units"
+local Sprites = require "src.sprites"
+local Version = require "src.version"
+local utf8    = require "utf8"
+local Updater = require "src.updater"
+
+local UI = {}
+
+UI.hover = nil
+UI.pressed = nil
+UI.bgCanvas = nil
+UI.dust = {}
+UI.benchHits = {}
+UI.actionHits = {}
+UI.codexOpen = false
+UI.codexBtn = nil
+UI.codexClose = nil
+UI.statPanel = nil
+UI.statClose = nil
+
+local function inBtn(name, mx, my)
+  local b = T[name]
+  return b and U.hit(mx, my, b)
+end
+
+function UI.load()
+  UI.bgCanvas = love.graphics.newCanvas(T.W, T.H)
+  love.graphics.setCanvas(UI.bgCanvas)
+  love.graphics.clear(T.bg[1], T.bg[2], T.bg[3], 1)
+  local cx, cy = T.field.x + T.field.w * 0.45, T.field.y + T.field.h * 0.5
+  for i = 18, 1, -1 do
+    love.graphics.setColor(0.35, 0.22, 0.08, 0.010 * i)
+    love.graphics.circle("fill", cx, cy + 10, 80 + i * 28)
+  end
+  love.math.setRandomSeed(42)
+  for i = 1, 240 do
+    local x = love.math.random(0, T.W)
+    local y = love.math.random(0, T.H)
+    local a = 0.03 + love.math.random() * 0.06
+    love.graphics.setColor(0.80, 0.75, 0.55, a)
+    love.graphics.circle("fill", x, y, love.math.random() < 0.8 and 1 or 1.6)
+  end
+  for i = 0, 90 do
+    local a = 0.55 * (i / 90) * (i / 90)
+    love.graphics.setColor(0, 0, 0, a)
+    love.graphics.rectangle("fill", 0, i, T.W, 1)
+    love.graphics.rectangle("fill", 0, T.H - 1 - i, T.W, 1)
+    love.graphics.rectangle("fill", i, 0, 1, T.H)
+    love.graphics.rectangle("fill", T.W - 1 - i, 0, 1, T.H)
+  end
+  love.graphics.setCanvas()
+  love.math.setRandomSeed((love.timer and love.timer.getTime() or 1) * 100000)
+
+  UI.dust = {}
+  for i = 1, 28 do
+    UI.dust[i] = {
+      x = love.math.random() * T.W,
+      y = love.math.random() * T.H,
+      s = 0.6 + love.math.random() * 1.4,
+      sp = 6 + love.math.random() * 14,
+      a = 0.08 + love.math.random() * 0.12,
+      p = love.math.random() * math.pi * 2,
+    }
+  end
+end
+
+local function layoutActions()
+  UI.actionHits = {}
+  local area = T.bench
+  local x = area.x + area.w - 16
+  local y = area.y + 8
+  local sel = Battle.selected
+  if not sel or Game.mode ~= "recruit" or Game.phase == "spinning" then
+    return
+  end
+  local function add(id, label, w, kind)
+    x = x - w - 8
+    UI.actionHits[#UI.actionHits + 1] = {
+      id = id, label = label, kind = kind,
+      x = x, y = y, w = w, h = 28,
+    }
+  end
+  if Game.isOnField(sel) then
+    add("unplace", "撤下", 64, "warn")
+  end
+  if Units.canClassChange(sel) then
+    local c = Units.classForSymbol(sel.symbol)
+    local name = c and c.name or "转职"
+    local label = "转职为 " .. name
+    add("class", label, 22 + Fonts.smallB:getWidth(label), "ok")
+  end
+end
+
+local function layoutBench()
+  UI.benchHits = {}
+  local list = Game.benchStacks()
+  local area = T.bench
+  local chipW, chipH = 122, 58
+  local gap = 6
+  local x0 = area.x + 12
+  local y0 = area.y + 44
+  local x, y = x0, y0
+  for _, item in ipairs(list) do
+    if x + chipW > area.x + area.w - 10 then
+      x = x0
+      y = y + chipH + gap
+    end
+    local merge = nil
+    if item.count >= 2 then
+      merge = { x = x + chipW - 50, y = y + chipH - 20, w = 44, h = 16 }
+    end
+    UI.benchHits[#UI.benchHits + 1] = {
+      x = x, y = y, w = chipW, h = chipH,
+      item = item, merge = merge,
+    }
+    x = x + chipW + gap
+  end
+  layoutActions()
+end
+
+function UI.update(dt)
+  for _, d in ipairs(UI.dust) do
+    d.y = d.y - d.sp * dt * 0.35
+    d.x = d.x + math.sin((love.timer.getTime() or 0) * 0.6 + d.p) * 8 * dt
+    if d.y < -8 then
+      d.y = T.H + 8
+      d.x = love.math.random() * T.W
+    end
+  end
+  layoutBench()
+
+  local mx, my = love.mouse.getPosition()
+  UI.hover = nil
+  local editable = (Game.mode == "recruit" and Game.phase ~= "spinning")
+  if Game.mode == "defeat" and inBtn("restartBtn", mx, my) then
+    UI.hover = "restartBtn"
+  elseif Game.mode == "victory" and inBtn("nextBtn", mx, my) then
+    UI.hover = "nextBtn"
+  elseif Game.mode == "recruit" then
+    if inBtn("spinBtn", mx, my) then UI.hover = "spinBtn" end
+    if inBtn("fightBtn", mx, my) then UI.hover = "fightBtn" end
+    if editable then
+      for _, a in ipairs(UI.actionHits) do
+        if U.hit(mx, my, a) then UI.hover = "action:" .. a.id end
+      end
+      for _, b in ipairs(UI.benchHits) do
+        if b.merge and U.hit(mx, my, b.merge) then
+          UI.hover = "merge:" .. b.item.key
+        elseif U.hit(mx, my, b) then
+          UI.hover = "bench:" .. b.item.key
+        end
+      end
+      if Battle.unitAtPoint(mx, my, 34) then
+        UI.hover = "field-unit"
+      elseif Battle.inDeploy(mx, my) then
+        UI.hover = "deploy"
+      end
+    end
+  end
+  do
+    local mx, my = love.mouse.getPosition()
+    if UI.codexBtn and U.hit(mx, my, UI.codexBtn) then
+      UI.hover = "codex"
+    elseif UI.codexClose and U.hit(mx, my, UI.codexClose) then
+      UI.hover = "codex-close"
+    elseif UI.statClose and U.hit(mx, my, UI.statClose) then
+      UI.hover = "stat-close"
+    elseif UI.statPanel and U.hit(mx, my, UI.statPanel) then
+      UI.hover = "stat-panel"
+    elseif Updater.hits.check and U.hit(mx, my, Updater.hits.check) then
+      UI.hover = "check-update"
+    elseif Updater.hits.apply and U.hit(mx, my, Updater.hits.apply) then
+      UI.hover = "apply-update"
+    elseif Updater.hits.later and U.hit(mx, my, Updater.hits.later) then
+      UI.hover = "later-update"
+    elseif Updater.hits.banner and U.hit(mx, my, Updater.hits.banner) then
+      UI.hover = "update-banner"
+    end
+  end
+  if love.mouse.isDown(1) and UI.hover then
+    UI.pressed = UI.hover
+  elseif not love.mouse.isDown(1) then
+    UI.pressed = nil
+  end
+end
+
+local function drawButton(rect, label, kind, enabled, sub)
+  local mx, my = love.mouse.getPosition()
+  local hover = enabled and U.hit(mx, my, rect)
+  local pressed = hover and love.mouse.isDown(1)
+  local ox, oy = 0, 0
+  if pressed then ox, oy = 0, 2 end
+
+  local bg, fg, rim
+  if kind == "spin" then
+    bg = enabled and {0.78, 0.52, 0.12, 1} or {0.28, 0.24, 0.18, 1}
+    if hover and enabled then bg = {0.90, 0.64, 0.16, 1} end
+    fg = enabled and {0.12, 0.07, 0.02, 1} or {0.45, 0.42, 0.38, 1}
+    rim = enabled and {0.98, 0.86, 0.40, 1} or {0.40, 0.36, 0.28, 1}
+  elseif kind == "fight" then
+    bg = enabled and {0.62, 0.22, 0.20, 1} or {0.22, 0.16, 0.16, 1}
+    if hover and enabled then bg = {0.78, 0.30, 0.24, 1} end
+    fg = enabled and {0.99, 0.93, 0.88, 1} or T.dim
+    rim = enabled and {0.95, 0.62, 0.40, 1} or {0.40, 0.30, 0.28, 1}
+  elseif kind == "ok" then
+    bg = enabled and {0.18, 0.46, 0.28, 1} or {0.16, 0.18, 0.22, 1}
+    if hover and enabled then bg = {0.24, 0.58, 0.34, 1} end
+    fg = enabled and T.cream or T.dim
+    rim = enabled and {0.55, 0.90, 0.60, 0.95} or {0.30, 0.32, 0.36, 1}
+  else
+    bg = enabled and {0.18, 0.28, 0.36, 1} or {0.16, 0.18, 0.22, 1}
+    if hover and enabled then bg = {0.24, 0.38, 0.48, 1} end
+    fg = enabled and T.cream or T.dim
+    rim = enabled and {0.50, 0.72, 0.85, 0.9} or {0.30, 0.32, 0.36, 1}
+  end
+
+  love.graphics.setColor(0, 0, 0, 0.4)
+  U.rr("fill", rect.x + 3, rect.y + 5, rect.w, rect.h, 12)
+  love.graphics.setColor(bg)
+  U.rr("fill", rect.x + ox, rect.y + oy, rect.w, rect.h, 12)
+  if enabled then
+    love.graphics.setColor(1, 1, 1, 0.10)
+    U.rr("fill", rect.x + ox + 4, rect.y + oy + 3, rect.w - 8, rect.h * 0.42, 10)
+  end
+  love.graphics.setLineWidth(2)
+  love.graphics.setColor(rim)
+  U.rr("line", rect.x + ox + 1, rect.y + oy + 1, rect.w - 2, rect.h - 2, 12)
+
+  love.graphics.setFont(Fonts.button)
+  love.graphics.setColor(fg)
+  local textY = rect.y + oy + (sub and 8 or (rect.h - Fonts.button:getHeight()) * 0.5)
+  love.graphics.printf(label, rect.x + ox, textY, rect.w, "center")
+  if sub then
+    love.graphics.setFont(Fonts.smallB)
+    love.graphics.setColor(fg[1], fg[2], fg[3], 0.85)
+    love.graphics.printf(sub, rect.x + ox, rect.y + oy + rect.h - 22, rect.w, "center")
+  end
+end
+
+local function hudChip(x, y, w, label, value, valueColor)
+  love.graphics.setColor(0.10, 0.11, 0.16, 0.92)
+  U.rr("fill", x, y, w, 40, 8)
+  love.graphics.setColor(0.62, 0.50, 0.22, 0.55)
+  love.graphics.setLineWidth(1)
+  U.rr("line", x, y, w, 40, 8)
+  love.graphics.setFont(Fonts.tiny)
+  love.graphics.setColor(T.muted)
+  love.graphics.print(label, x + 10, y + 4)
+  love.graphics.setFont(Fonts.top)
+  love.graphics.setColor(valueColor or T.cream)
+  love.graphics.print(value, x + 10, y + 16)
+end
+
+function UI.drawTopBar()
+  love.graphics.setColor(0.08, 0.09, 0.13, 0.96)
+  love.graphics.rectangle("fill", 0, 0, T.W, T.topH)
+  love.graphics.setColor(0.62, 0.50, 0.22, 0.7)
+  love.graphics.setLineWidth(2)
+  love.graphics.line(0, T.topH, T.W, T.topH)
+
+  love.graphics.setFont(Fonts.plaque)
+  love.graphics.setColor(T.goldLight)
+  love.graphics.print("转运试作", 20, 12)
+  love.graphics.setFont(Fonts.tiny)
+  love.graphics.setColor(T.muted)
+  love.graphics.print("老虎机 · 守塔  ·  v" .. Version.string, 22, 42)
+
+  local check = {x = 20 + Fonts.plaque:getWidth("转运试作") + 14, y = 14, w = 84, h = 24}
+  Updater.hits.check = check
+  local mx, my = love.mouse.getPosition()
+  local ch = U.hit(mx, my, check)
+  love.graphics.setColor(ch and 0.28 or 0.16, ch and 0.24 or 0.16, ch and 0.10 or 0.12, 0.95)
+  U.rr("fill", check.x, check.y, check.w, check.h, 6)
+  love.graphics.setLineWidth(1)
+  love.graphics.setColor(ch and T.goldLight or {0.62, 0.50, 0.22, 0.8})
+  U.rr("line", check.x, check.y, check.w, check.h, 6)
+  love.graphics.setFont(Fonts.tiny)
+  love.graphics.setColor(ch and T.goldLight or T.cream)
+  love.graphics.printf("试试更新", check.x, check.y + 5, check.w, "center")
+
+  local codex = {x = check.x + check.w + 8, y = 14, w = 56, h = 24}
+  UI.codexBtn = codex
+  local cxh = U.hit(mx, my, codex)
+  love.graphics.setColor(cxh and 0.28 or 0.16, cxh and 0.24 or 0.16, cxh and 0.10 or 0.12, 0.95)
+  U.rr("fill", codex.x, codex.y, codex.w, codex.h, 6)
+  love.graphics.setLineWidth(1)
+  love.graphics.setColor(cxh and T.goldLight or {0.62, 0.50, 0.22, 0.8})
+  U.rr("line", codex.x, codex.y, codex.w, codex.h, 6)
+  love.graphics.setFont(Fonts.tiny)
+  love.graphics.setColor(cxh and T.goldLight or T.cream)
+  love.graphics.printf("图鉴", codex.x, codex.y + 5, codex.w, "center")
+
+  local phaseName, phaseCol = "招募", T.gold
+  if Game.mode == "battle" then phaseName, phaseCol = "守塔", {0.95, 0.45, 0.35, 1} end
+  if Game.mode == "victory" then phaseName, phaseCol = "胜利", T.success end
+  if Game.mode == "defeat" then phaseName, phaseCol = "失败", T.danger end
+  hudChip(288, 11, 130, "阶段", "第 " .. Game.wave .. " 波 · " .. phaseName, phaseCol)
+
+  hudChip(T.goldAnchor.x, T.goldAnchor.y, 150, "金币", U.formatNum(Game.gold), T.goldLight)
+
+  local cost = Game.currentCost()
+  local costText = (Game.freeSpins > 0) and "免费" or (U.formatNum(cost) .. " 金币")
+  hudChip(594, 11, 150, "本波转动  " .. Game.spinIndex .. " / " .. Game.maxSpins, "下次消耗  " .. costText, (Game.freeSpins > 0) and T.success or T.cream)
+
+  -- Base lives (7 max). Same pip language as the battlefield header.
+  local bx, by, bw = T.hpAnchor.x, 11, 210
+  love.graphics.setColor(0.10, 0.11, 0.16, 0.92)
+  U.rr("fill", bx, by, bw, 40, 8)
+  love.graphics.setColor(0.62, 0.50, 0.22, 0.55)
+  U.rr("line", bx, by, bw, 40, 8)
+  love.graphics.setFont(Fonts.tiny)
+  love.graphics.setColor(T.muted)
+  love.graphics.print("基地生命", bx + 10, by + 3)
+  local lives = math.floor((Battle.baseHp or 0) + 0.5) .. " / " .. (Battle.baseMax or 7)
+  local ratio = (Battle.baseHp or 0) / math.max(1, Battle.baseMax or 7)
+  love.graphics.setFont(Fonts.smallB)
+  if ratio <= 0.45 then
+    love.graphics.setColor(0.95, 0.45, 0.38, 1)
+  elseif ratio < 0.7 then
+    love.graphics.setColor(0.95, 0.82, 0.35, 1)
+  else
+    love.graphics.setColor(T.cream)
+  end
+  local lw = Fonts.smallB:getWidth(lives)
+  love.graphics.print(lives, bx + bw - 10 - lw, by + 2)
+  Battle.drawLivesPips(bx + 10, by + 22, 16, 10, 4)
+
+  -- Pity + cores
+  local px = 1090
+  love.graphics.setColor(0.10, 0.11, 0.16, 0.92)
+  U.rr("fill", px, 11, 294, 40, 8)
+  love.graphics.setColor(0.62, 0.50, 0.22, 0.55)
+  U.rr("line", px, 11, 294, 40, 8)
+  love.graphics.setFont(Fonts.tiny)
+  love.graphics.setColor(T.muted)
+  love.graphics.print("保底 " .. Game.pity .. " 次", px + 10, 16)
+  love.graphics.setColor(0.08, 0.08, 0.10, 1)
+  U.rr("fill", px + 10, 32, 86, 8, 3)
+  love.graphics.setColor(0.78, 0.55, 0.22, 1)
+  U.rr("fill", px + 11, 33, 84 * (1 - Game.pity / Game.pityMax), 6, 2)
+  local cx = px + 110
+  love.graphics.setFont(Fonts.smallB)
+  if Game.cores.goldtooth then
+    love.graphics.setColor(T.goldLight)
+    love.graphics.print("金牙", cx, 22)
+    cx = cx + 44
+  end
+  if Game.cores.clock then
+    love.graphics.setColor(T.accent)
+    love.graphics.print("倒转时钟", cx, 22)
+    cx = cx + 76
+  end
+  if not Game.cores.goldtooth and not Game.cores.clock then
+    love.graphics.setFont(Fonts.tiny)
+    love.graphics.setColor(T.dim)
+    love.graphics.print("尚未获得核心", cx, 24)
+  end
+end
+
+function UI.drawRoles()
+  local x = T.left.x + 16
+  local y = T.spinBtn.y + T.spinBtn.h + 16
+  local w = T.left.w - 32
+  love.graphics.setFont(Fonts.smallB)
+  love.graphics.setColor(T.gold)
+  love.graphics.print("兵种作用", x, y)
+  y = y + 20
+  for _, def in ipairs(Symbols.list) do
+    Symbols.drawMini(def.id, x, y, 22)
+    love.graphics.setFont(Fonts.smallB)
+    love.graphics.setColor(T.cream)
+    love.graphics.print(def.name, x + 28, y + 1)
+    love.graphics.setFont(Fonts.tiny)
+    love.graphics.setColor(T.muted)
+    love.graphics.print(def.role, x + 70, y + 4)
+    love.graphics.setColor(T.goldDim)
+    love.graphics.printf("+" .. def.payout, x, y + 3, w, "right")
+    y = y + 24
+  end
+  y = y + 4
+  love.graphics.setFont(Fonts.tiny)
+  love.graphics.setColor(T.dim)
+  love.graphics.printf("点单位可查看属性并上场。相同星级可合成；3 星可转职；转职后与小丑或两名相同 3 星可觉醒。战斗结束后全体回满血，倒下的也会复活。点「图鉴」看进化路线。", x, y, w, "left")
+end
+
+function UI.drawButtons()
+  local canSpin = Game.canSpin()
+  local cost = Game.currentCost()
+  local sub = (Game.freeSpins > 0) and "免费转动" or (U.formatNum(cost) .. " 金币")
+  drawButton(T.spinBtn, "转  动", "spin", canSpin, sub)
+  local canFight = Game.canFight()
+  local fsub
+  if Game.mode == "battle" then
+    fsub = "战斗中"
+  elseif Game.mode == "victory" then
+    fsub = "已获胜"
+  elseif Game.mode == "defeat" then
+    fsub = "已结束"
+  elseif Battle.boardCount() <= 0 then
+    fsub = "先布置单位"
+  else
+    fsub = "上场 " .. Battle.boardCount() .. " 人"
+  end
+  drawButton(T.fightBtn, "迎  战", "fight", canFight, fsub)
+  love.graphics.setFont(Fonts.hint)
+  love.graphics.setColor(T.muted)
+  love.graphics.printf(Game.message or "", T.left.x + 8, T.H - 28, T.left.w - 16, "center")
+end
+
+function UI.drawBench()
+  local a = T.bench
+  local mx, my = love.mouse.getPosition()
+  love.graphics.setColor(0, 0, 0, 0.35)
+  U.rr("fill", a.x + 4, a.y + 6, a.w, a.h, 14)
+  love.graphics.setColor(T.panel)
+  U.rr("fill", a.x, a.y, a.w, a.h, 14)
+  love.graphics.setLineWidth(2)
+  love.graphics.setColor(0.62, 0.50, 0.22, 0.85)
+  U.rr("line", a.x + 1, a.y + 1, a.w - 2, a.h - 2, 14)
+  love.graphics.setFont(Fonts.heading)
+  love.graphics.setColor(T.gold)
+  love.graphics.print("已招募", a.x + 16, a.y + 10)
+  love.graphics.setFont(Fonts.tiny)
+  love.graphics.setColor(T.muted)
+  local extra
+  local sel = Battle.selected
+  if sel then
+    extra = "已选中「" .. Units.displayName(sel) .. "」 " .. Units.starText(sel.star)
+    if Units.canClassChange(sel) then
+      extra = extra .. "，可转职"
+    end
+    extra = extra .. "。再点相同单位可合成，点布置区空地可上场。"
+  else
+    extra = "先点单位查看属性，再点左侧布置区空地即可上场。点两名相同星级单位可合成。开战前可撤下。"
+  end
+  love.graphics.printf(extra, a.x + 90, a.y + 14, 430, "left")
+
+  for _, act in ipairs(UI.actionHits) do
+    local hover = U.hit(mx, my, act)
+    if act.kind == "ok" then
+      love.graphics.setColor(hover and 0.24 or 0.16, hover and 0.50 or 0.38, hover and 0.30 or 0.24, 1)
+    else
+      love.graphics.setColor(hover and 0.46 or 0.32, hover and 0.26 or 0.20, hover and 0.18 or 0.16, 1)
+    end
+    U.rr("fill", act.x, act.y, act.w, act.h, 6)
+    love.graphics.setLineWidth(1)
+    if hover then love.graphics.setColor(T.goldLight)
+    else love.graphics.setColor(0.70, 0.58, 0.30, 0.9) end
+    U.rr("line", act.x, act.y, act.w, act.h, 6)
+    love.graphics.setFont(Fonts.smallB)
+    love.graphics.setColor(T.cream)
+    love.graphics.printf(act.label, act.x, act.y + 6, act.w, "center")
+  end
+
+  if #UI.benchHits == 0 then
+    love.graphics.setFont(Fonts.body)
+    love.graphics.setColor(T.dim)
+    love.graphics.printf("尚无单位。先转动转盘，中奖后单位会加入这里。", a.x + 16, a.y + 70, a.w - 32, "left")
+    return
+  end
+
+  for _, b in ipairs(UI.benchHits) do
+    local sample = b.item.sample
+    local selected = (Battle.selected and Units.stackKey(Battle.selected) == b.item.key and (not Game.isOnField(Battle.selected)))
+    local canMerge = Battle.selected and select(1, Units.canMerge(Battle.selected, sample))
+    local hover = U.hit(mx, my, b)
+    love.graphics.setColor(0, 0, 0, 0.35)
+    U.rr("fill", b.x + 2, b.y + 3, b.w, b.h, 8)
+    if selected then
+      love.graphics.setColor(0.28, 0.20, 0.08, 1)
+    elseif canMerge then
+      love.graphics.setColor(0.16, 0.22, 0.10, 1)
+    else
+      love.graphics.setColor(0.09, 0.10, 0.14, 1)
+    end
+    U.rr("fill", b.x, b.y, b.w, b.h, 8)
+    love.graphics.setLineWidth((selected or canMerge) and 2.4 or 1.2)
+    if selected then
+      love.graphics.setColor(T.goldLight)
+    elseif canMerge then
+      love.graphics.setColor(0.55, 0.90, 0.45, 1)
+    elseif hover then
+      love.graphics.setColor(0.78, 0.62, 0.28, 1)
+    else
+      love.graphics.setColor(0.40, 0.36, 0.28, 0.9)
+    end
+    U.rr("line", b.x + 1, b.y + 1, b.w - 2, b.h - 2, 8)
+    Sprites.drawPortraitUnit(sample, b.x + 6, b.y + 8, 32)
+    love.graphics.setFont(Fonts.smallB)
+    love.graphics.setColor(T.cream)
+    love.graphics.print(b.item.name, b.x + 42, b.y + 6)
+    Sprites.drawStars(b.x + 50, b.y + 28, b.item.star, b.item.awakened)
+    love.graphics.setFont(Fonts.smallB)
+    love.graphics.setColor(T.gold)
+    love.graphics.print("×" .. b.item.count, b.x + 80, b.y + 20)
+    if canMerge then
+      love.graphics.setFont(Fonts.tiny)
+      love.graphics.setColor(0.70, 1.0, 0.55, 1)
+      love.graphics.print("可合成", b.x + 42, b.y + 36)
+    end
+    if b.merge then
+      local mh = U.hit(mx, my, b.merge)
+      if mh then love.graphics.setColor(0.85, 0.65, 0.18, 1)
+      else love.graphics.setColor(0.55, 0.42, 0.12, 1) end
+      U.rr("fill", b.merge.x, b.merge.y, b.merge.w, b.merge.h, 4)
+      love.graphics.setFont(Fonts.tiny)
+      love.graphics.setColor(0.12, 0.08, 0.02, 1)
+      love.graphics.printf("合成", b.merge.x, b.merge.y + 1, b.merge.w, "center")
+    end
+  end
+end
+
+function UI.drawFloaters()
+  for _, f in ipairs(Game.floaters) do
+    local t = f.age / f.life
+    local a = 1
+    if t < 0.1 then a = t / 0.1
+    elseif t > 0.65 then a = 1 - (t - 0.65) / 0.35 end
+    love.graphics.setFont(Fonts.floater)
+    local col = f.color
+    love.graphics.setColor(0, 0, 0, 0.55 * a)
+    local w = Fonts.floater:getWidth(f.text)
+    love.graphics.print(f.text, f.x - w * 0.5 + 1, f.y + 2)
+    love.graphics.setColor(col[1], col[2], col[3], a)
+    love.graphics.print(f.text, f.x - w * 0.5, f.y)
+  end
+end
+
+function UI.drawBanners()
+  local y = 112
+  for i, b in ipairs(Game.banners) do
+    local t = b.age / b.life
+    local a = 1
+    if t < 0.08 then a = t / 0.08
+    elseif t > 0.8 then a = 1 - (t - 0.8) / 0.2 end
+    local font = Fonts.banner
+    love.graphics.setFont(font)
+    local tw = font:getWidth(b.text) + 40
+    local th = 36
+    local x = (T.W - tw) * 0.5
+    local yy = y + (i - 1) * 44
+    local bg = {0.10, 0.10, 0.14, 0.88 * a}
+    local fg = {T.cream[1], T.cream[2], T.cream[3], a}
+    if b.kind == "gold" then
+      bg = {0.28, 0.18, 0.04, 0.92 * a}
+      fg = {1, 0.93, 0.5, a}
+    elseif b.kind == "core" then
+      bg = {0.20, 0.10, 0.22, 0.92 * a}
+      fg = {0.98, 0.75, 1.0, a}
+    elseif b.kind == "warn" then
+      bg = {0.28, 0.10, 0.10, 0.92 * a}
+      fg = {1, 0.70, 0.65, a}
+    elseif b.kind == "ok" then
+      bg = {0.08, 0.20, 0.12, 0.92 * a}
+      fg = {0.70, 1.0, 0.75, a}
+    end
+    love.graphics.setColor(bg)
+    U.rr("fill", x, yy, tw, th, 8)
+    love.graphics.setColor(fg[1], fg[2], fg[3], 0.7 * a)
+    U.rr("line", x, yy, tw, th, 8)
+    love.graphics.setColor(fg)
+    love.graphics.printf(b.text, x, yy + (th - font:getHeight()) * 0.5, tw, "center")
+  end
+end
+
+function UI.drawOverlay()
+  if Game.mode ~= "victory" and Game.mode ~= "defeat" then return end
+  love.graphics.setColor(0, 0, 0, 0.45)
+  love.graphics.rectangle("fill", 0, 0, T.W, T.H)
+  local w, h = 520, 250
+  local x, y = (T.W - w) * 0.5, (T.H - h) * 0.5 - 10
+  -- Keep overlay buttons aligned with this card.
+  T.nextBtn.x, T.nextBtn.y = x + (w - 220) * 0.5, y + 168
+  T.restartBtn.x, T.restartBtn.y = T.nextBtn.x, T.nextBtn.y
+  love.graphics.setColor(0, 0, 0, 0.4)
+  U.rr("fill", x + 5, y + 8, w, h, 16)
+  love.graphics.setColor(0.10, 0.11, 0.16, 0.98)
+  U.rr("fill", x, y, w, h, 16)
+  love.graphics.setLineWidth(2.4)
+  if Game.mode == "victory" then
+    love.graphics.setColor(0.55, 0.82, 0.45, 1)
+  else
+    love.graphics.setColor(0.90, 0.35, 0.30, 1)
+  end
+  U.rr("line", x + 2, y + 2, w - 4, h - 4, 15)
+  love.graphics.setFont(Fonts.plaque)
+  if Game.mode == "victory" then
+    love.graphics.setColor(T.goldLight)
+    love.graphics.printf("防守成功！", x, y + 24, w, "center")
+    love.graphics.setFont(Fonts.bodyB)
+    love.graphics.setColor(T.goldLight)
+    love.graphics.printf("获得 " .. U.formatNum(Game.lastBattleReward or 0) .. " 金币", x + 24, y + 74, w - 48, "center")
+    love.graphics.setFont(Fonts.body)
+    love.graphics.setColor(T.cream)
+    love.graphics.printf("全体士兵已回满血，倒下的也已复活，并保留星级、转职与觉醒。", x + 24, y + 104, w - 48, "center")
+    drawButton(T.nextBtn, "下 一 波", "ok", true)
+  else
+    love.graphics.setColor(T.danger)
+    love.graphics.printf("基地被攻破", x, y + 24, w, "center")
+    love.graphics.setFont(Fonts.body)
+    love.graphics.setColor(T.cream)
+    love.graphics.printf("本局结束。请点击「重新开始」。", x + 24, y + 86, w - 48, "center")
+    drawButton(T.restartBtn, "重新开始", "fight", true)
+  end
+end
+
+function UI.drawBackground()
+  love.graphics.setColor(1, 1, 1, 1)
+  love.graphics.draw(UI.bgCanvas, 0, 0)
+  for _, d in ipairs(UI.dust) do
+    love.graphics.setColor(0.95, 0.88, 0.55, d.a)
+    love.graphics.circle("fill", d.x, d.y, d.s)
+  end
+end
+
+function UI.drawUpdate()
+  Updater.hits.apply = nil
+  Updater.hits.later = nil
+  Updater.hits.banner = nil
+  local mx, my = love.mouse.getPosition()
+
+  -- Slim persistent banner when an update is waiting and the dialog is closed.
+  if Updater.available and Updater.banner and not Updater.prompt then
+    local text = "发现新版本，点击后重启即可"
+    if Updater.pendingVersion then
+      text = "发现新版本 v" .. Updater.pendingVersion .. "，点击后重启即可"
+    end
+    love.graphics.setFont(Fonts.bodyB)
+    local tw = Fonts.bodyB:getWidth(text) + 48
+    local x, y, w, h = (T.W - tw) * 0.5, T.topH + 8, tw, 36
+    Updater.hits.banner = {x = x, y = y, w = w, h = h}
+    local hover = U.hit(mx, my, Updater.hits.banner)
+    love.graphics.setColor(0, 0, 0, 0.4)
+    U.rr("fill", x + 3, y + 4, w, h, 8)
+    love.graphics.setColor(0.28, 0.18, 0.05, 0.96)
+    U.rr("fill", x, y, w, h, 8)
+    love.graphics.setLineWidth(2)
+    love.graphics.setColor(hover and T.goldLight or T.gold)
+    U.rr("line", x, y, w, h, 8)
+    love.graphics.setColor(T.goldLight)
+    love.graphics.printf(text, x, y + 8, w, "center")
+  end
+
+  -- Short status after 「试试更新」 when nothing is waiting.
+  if Updater.status and not Updater.prompt then
+    love.graphics.setFont(Fonts.bodyB)
+    local text = Updater.status
+    local tw = Fonts.bodyB:getWidth(text) + 40
+    local x, y, w, h = (T.W - tw) * 0.5, T.topH + 8, tw, 34
+    local a = 1
+    if Updater.statusAge < 0.4 then a = Updater.statusAge / 0.4 end
+    love.graphics.setColor(0.08, 0.16, 0.12, 0.94 * a)
+    U.rr("fill", x, y, w, h, 8)
+    love.graphics.setColor(0.70, 1.0, 0.75, a)
+    U.rr("line", x, y, w, h, 8)
+    love.graphics.setColor(0.85, 1.0, 0.88, a)
+    love.graphics.printf(text, x, y + 7, w, "center")
+  end
+
+  if not Updater.prompt then return end
+
+  love.graphics.setColor(0, 0, 0, 0.55)
+  love.graphics.rectangle("fill", 0, 0, T.W, T.H)
+  local w, h = 520, 260
+  local x, y = (T.W - w) * 0.5, (T.H - h) * 0.5 - 10
+  love.graphics.setColor(0, 0, 0, 0.4)
+  U.rr("fill", x + 5, y + 8, w, h, 16)
+  love.graphics.setColor(0.10, 0.11, 0.16, 0.98)
+  U.rr("fill", x, y, w, h, 16)
+  love.graphics.setLineWidth(2.4)
+  love.graphics.setColor(T.gold)
+  U.rr("line", x + 2, y + 2, w - 4, h - 4, 15)
+
+  love.graphics.setFont(Fonts.plaque)
+  love.graphics.setColor(T.goldLight)
+  love.graphics.printf("发现新版本", x, y + 22, w, "center")
+
+  love.graphics.setFont(Fonts.body)
+  love.graphics.setColor(T.cream)
+  local pending = Updater.pendingVersion
+  local body
+  if pending then
+    body = "发现新版本 v" .. pending .. "，点击后重启即可。" .. "\n" .. "现在版本 v" .. Version.string .. "。"
+  else
+    body = "发现新版本，点击后重启即可。" .. "\n" .. "现在版本 v" .. Version.string .. "。"
+  end
+  love.graphics.printf(body, x + 36, y + 78, w - 72, "center")
+
+  local apply = {x = x + 40, y = y + 170, w = 250, h = 52}
+  local later = {x = x + 306, y = y + 170, w = 174, h = 52}
+  Updater.hits.apply = apply
+  Updater.hits.later = later
+  drawButton(apply, "重启并更新", "spin", true)
+  drawButton(later, "先  玩", "ok", true)
+end
+
+local function wrapLines(font, text, width)
+  local lines, acc = {}, ""
+  if not text or text == "" then return lines end
+  local function flush()
+    if acc ~= "" then lines[#lines + 1] = acc acc = "" end
+  end
+  for _, cp in utf8.codes(text) do
+    local ch = utf8.char(cp)
+    local trial = acc .. ch
+    if font:getWidth(trial) > width and acc ~= "" then
+      flush()
+      acc = ch
+    else
+      acc = trial
+    end
+  end
+  flush()
+  return lines
+end
+
+function UI.drawStatPanel()
+  UI.statPanel = nil
+  UI.statClose = nil
+  local u = Battle.selected
+  if not u or UI.codexOpen then return end
+  -- Don't cover the victory / defeat card.
+  if Game.mode == "victory" or Game.mode == "defeat" then return end
+
+  local w, h = 348, 292
+  local x = T.field.x + T.field.w - w - 10
+  local y = T.field.y + 8
+  -- Grow with skill lines if needed (computed after wrapping).
+  local skills = Units.skillLines(u)
+  local skillText = {}
+  love.graphics.setFont(Fonts.tiny)
+  for _, line in ipairs(skills) do
+    local wrapped = wrapLines(Fonts.tiny, line, w - 28)
+    for _, wl in ipairs(wrapped) do skillText[#skillText + 1] = wl end
+  end
+  h = math.max(h, 168 + #skillText * 16 + 20)
+  if y + h > T.bench.y - 8 then
+    h = T.bench.y - 8 - y
+  end
+  UI.statPanel = {x = x, y = y, w = w, h = h}
+
+  love.graphics.setColor(0, 0, 0, 0.4)
+  U.rr("fill", x + 3, y + 5, w, h, 12)
+  love.graphics.setColor(0.09, 0.10, 0.14, 0.97)
+  U.rr("fill", x, y, w, h, 12)
+  love.graphics.setLineWidth(2)
+  love.graphics.setColor(0.78, 0.62, 0.28, 0.95)
+  U.rr("line", x + 1, y + 1, w - 2, h - 2, 12)
+
+  -- Close
+  local cb = {x = x + w - 70, y = y + 10, w = 56, h = 24}
+  UI.statClose = cb
+  local mx, my = love.mouse.getPosition()
+  local hover = U.hit(mx, my, cb)
+  love.graphics.setColor(hover and 0.40 or 0.26, hover and 0.24 or 0.16, hover and 0.16 or 0.12, 1)
+  U.rr("fill", cb.x, cb.y, cb.w, cb.h, 6)
+  love.graphics.setColor(hover and T.goldLight or {0.70, 0.58, 0.30, 1})
+  U.rr("line", cb.x, cb.y, cb.w, cb.h, 6)
+  love.graphics.setFont(Fonts.tiny)
+  love.graphics.setColor(T.cream)
+  love.graphics.printf("关闭", cb.x, cb.y + 5, cb.w, "center")
+
+  Sprites.drawPortraitUnit(u, x + 14, y + 14, 44)
+  love.graphics.setFont(Fonts.heading)
+  love.graphics.setColor(T.goldLight)
+  love.graphics.print(Units.displayName(u), x + 68, y + 12)
+  Sprites.drawStars(x + 80, y + 42, u.star or 1, u.awakened)
+  love.graphics.setFont(Fonts.tiny)
+  love.graphics.setColor(T.muted)
+  local sub = Units.roleText(u)
+  if sub and sub ~= "" then
+    love.graphics.print(sub, x + 108, y + 36)
+  end
+
+  local hp = math.max(0, math.floor((u.hp or 0) + 0.5))
+  local maxHp = math.max(1, math.floor((u.maxHp or 1) + 0.5))
+  local rows = {
+    {"生命", hp .. " / " .. maxHp},
+    {"攻击", tostring(math.floor((u.atk or 0) + 0.5))},
+    {"速度", Units.speedText(u)},
+    {"定位", Units.roleKindText(u) .. "    射程 " .. tostring(math.floor((u.range or 0) + 0.5))},
+  }
+  local ry = y + 64
+  for _, row in ipairs(rows) do
+    love.graphics.setFont(Fonts.tiny)
+    love.graphics.setColor(T.muted)
+    love.graphics.print(row[1], x + 16, ry)
+    love.graphics.setFont(Fonts.smallB)
+    love.graphics.setColor(T.cream)
+    love.graphics.print(row[2], x + 64, ry - 1)
+    ry = ry + 20
+  end
+
+  -- HP bar
+  local ratio = hp / maxHp
+  love.graphics.setColor(0.08, 0.08, 0.10, 1)
+  U.rr("fill", x + 16, ry + 2, w - 32, 8, 3)
+  if ratio > 0 then
+    local hc = (ratio > 0.45) and {0.32, 0.82, 0.40, 1} or {0.9, 0.28, 0.22, 1}
+    if ratio > 0.45 and ratio < 0.7 then hc = {0.92, 0.78, 0.25, 1} end
+    love.graphics.setColor(hc)
+    U.rr("fill", x + 17, ry + 3, (w - 34) * ratio, 6, 2)
+  end
+  ry = ry + 18
+
+  love.graphics.setFont(Fonts.smallB)
+  love.graphics.setColor(T.gold)
+  love.graphics.print("技能 / 特性", x + 16, ry)
+  ry = ry + 18
+  love.graphics.setFont(Fonts.tiny)
+  love.graphics.setColor(T.cream)
+  local maxY = y + h - 10
+  for _, line in ipairs(skillText) do
+    if ry + 14 > maxY then break end
+    love.graphics.print(line, x + 16, ry)
+    ry = ry + 16
+  end
+end
+
+function UI.drawCodex()
+  UI.codexClose = nil
+  if not UI.codexOpen then return end
+  love.graphics.setColor(0, 0, 0, 0.62)
+  love.graphics.rectangle("fill", 0, 0, T.W, T.H)
+
+  local w, h = 1080, 640
+  local x, y = (T.W - w) * 0.5, (T.H - h) * 0.5 - 6
+  love.graphics.setColor(0, 0, 0, 0.4)
+  U.rr("fill", x + 6, y + 8, w, h, 16)
+  love.graphics.setColor(0.09, 0.10, 0.15, 0.98)
+  U.rr("fill", x, y, w, h, 16)
+  love.graphics.setLineWidth(2.4)
+  love.graphics.setColor(T.gold)
+  U.rr("line", x + 2, y + 2, w - 4, h - 4, 15)
+
+  love.graphics.setFont(Fonts.plaque)
+  love.graphics.setColor(T.goldLight)
+  love.graphics.printf("图  鉴", x, y + 16, w, "center")
+  love.graphics.setFont(Fonts.body)
+  love.graphics.setColor(T.cream)
+  love.graphics.printf("每个士兵会从 1 星逐步进化：升星、转职，再到觉醒。", x + 40, y + 54, w - 80, "center")
+
+  local cb = {x = x + w - 96, y = y + 16, w = 72, h = 32}
+  UI.codexClose = cb
+  local mx, my = love.mouse.getPosition()
+  local hover = U.hit(mx, my, cb)
+  love.graphics.setColor(hover and 0.40 or 0.26, hover and 0.24 or 0.16, hover and 0.16 or 0.12, 1)
+  U.rr("fill", cb.x, cb.y, cb.w, cb.h, 6)
+  love.graphics.setColor(hover and T.goldLight or {0.70, 0.58, 0.30, 1})
+  U.rr("line", cb.x, cb.y, cb.w, cb.h, 6)
+  love.graphics.setFont(Fonts.smallB)
+  love.graphics.setColor(T.cream)
+  love.graphics.printf("关闭", cb.x, cb.y + 8, cb.w, "center")
+
+  local entries = Units.codexEntries()
+  local rowH = 72
+  local listY = y + 92
+  local listX = x + 24
+  local listW = w - 48
+  for i, e in ipairs(entries) do
+    local ry = listY + (i - 1) * rowH
+    love.graphics.setColor(0.07, 0.08, 0.12, 0.95)
+    U.rr("fill", listX, ry, listW, rowH - 6, 8)
+    love.graphics.setColor(0.45, 0.38, 0.22, 0.7)
+    love.graphics.setLineWidth(1)
+    U.rr("line", listX, ry, listW, rowH - 6, 8)
+    Sprites.drawPortrait(e.sprite, listX + 10, ry + 12, 40)
+    if e.classSprite and e.classSprite ~= e.sprite then
+      Sprites.drawPortrait(e.classSprite, listX + 52, ry + 18, 28)
+    end
+    love.graphics.setFont(Fonts.bodyB)
+    love.graphics.setColor(T.goldLight)
+    love.graphics.print(e.name, listX + 92, ry + 6)
+    love.graphics.setFont(Fonts.tiny)
+    love.graphics.setColor(T.muted)
+    local role = (e.rarityName or "") .. "  ·  " .. (e.role or "")
+    if e.className then
+      role = role .. "  到  " .. e.className
+    end
+    love.graphics.print(role, listX + 160, ry + 9)
+    love.graphics.setColor(T.cream)
+    local path = "1 星 到 2 星 到 3 星"
+    if e.className then
+      path = path .. " 到转职「" .. e.className .. "」：" .. (e.classHint or "")
+    end
+    love.graphics.printf(path, listX + 92, ry + 28, listW - 110, "left")
+    love.graphics.setColor(T.gold)
+    love.graphics.printf("觉醒：转职后的 3 星与小丑合成，或两名相同 3 星合成。生命和攻击大幅提升，并带有金色光环。", listX + 92, ry + 46, listW - 110, "left")
+  end
+end
+
+function UI.draw()
+  UI.drawBackground()
+  UI.drawTopBar()
+  Reels.draw()
+  UI.drawButtons()
+  UI.drawRoles()
+  Battle.drawField()
+  UI.drawBench()
+  UI.drawStatPanel()
+  UI.drawFloaters()
+  UI.drawBanners()
+  UI.drawOverlay()
+  UI.drawCodex()
+  UI.drawUpdate()
+end
+
+function UI.cursor()
+  if not (love.mouse and love.mouse.getSystemCursor and love.mouse.setCursor) then
+    return
+  end
+  pcall(function()
+    if UI.hover then
+      love.mouse.setCursor(love.mouse.getSystemCursor("hand"))
+    else
+      love.mouse.setCursor()
+    end
+  end)
+end
+
+function UI.clickUpdate(x, y)
+  if Updater.prompt then
+    if Updater.hits.apply and U.hit(x, y, Updater.hits.apply) then
+      Audio.play("click")
+      Updater.requestRestart()
+      return "update-restart"
+    end
+    if Updater.hits.later and U.hit(x, y, Updater.hits.later) then
+      Audio.play("click")
+      Updater.prompt = false
+      Updater.banner = true
+      return "update-later"
+    end
+    -- Swallow other clicks while the dialog is open.
+    return "consume"
+  end
+  if Updater.hits.banner and U.hit(x, y, Updater.hits.banner) then
+    Audio.play("click")
+    Updater.prompt = true
+    return "update-open"
+  end
+  if Updater.hits.check and U.hit(x, y, Updater.hits.check) then
+    Audio.play("click")
+    Updater.checkNow()
+    return "update-check"
+  end
+  return nil
+end
+
+function UI.click(x, y)
+  local upd = UI.clickUpdate(x, y)
+  if upd then return upd end
+
+  if UI.codexOpen then
+    if UI.codexClose and U.hit(x, y, UI.codexClose) then
+      Audio.play("click")
+      UI.codexOpen = false
+    end
+    -- Swallow other clicks while the 图鉴 is open.
+    return "consume"
+  end
+  if UI.codexBtn and U.hit(x, y, UI.codexBtn) then
+    Audio.play("click")
+    UI.codexOpen = true
+    return "consume"
+  end
+  if UI.statClose and U.hit(x, y, UI.statClose) then
+    Audio.play("click")
+    Battle.clearSelect()
+    return "consume"
+  end
+  if UI.statPanel and U.hit(x, y, UI.statPanel) then
+    -- Clicking the panel itself should not place or deselect.
+    return "consume"
+  end
+
+  if Game.mode == "defeat" then
+    if U.hit(x, y, T.restartBtn) then
+      Audio.play("click")
+      return "restart"
+    end
+    return "consume"
+  end
+  if Game.mode == "victory" then
+    if U.hit(x, y, T.nextBtn) then
+      Audio.play("click")
+      return "wave"
+    end
+    return "consume"
+  end
+  if Game.mode == "battle" then
+    return "consume"
+  end
+  if Game.phase == "celebrating" then
+    Game.endCelebrate()
+    return "consume"
+  end
+  if Game.phase == "spinning" then return nil end
+  if Game.mode ~= "recruit" then return nil end
+
+  if U.hit(x, y, T.spinBtn) then
+    Audio.play("click")
+    return "spin"
+  end
+  if U.hit(x, y, T.fightBtn) then
+    Audio.play("click")
+    return "fight"
+  end
+
+  for _, act in ipairs(UI.actionHits) do
+    if U.hit(x, y, act) then
+      if act.id == "unplace" and Battle.selected then
+        Game.tryUnplace(Battle.selected)
+        Audio.play("click")
+      elseif act.id == "class" and Battle.selected then
+        Game.tryClassChange(Battle.selected)
+      end
+      return "consume"
+    end
+  end
+
+  for _, b in ipairs(UI.benchHits) do
+    if b.merge and U.hit(x, y, b.merge) and b.item.count >= 2 then
+      Game.tryMerge(b.item.units[1], b.item.units[2])
+      return "consume"
+    end
+    if U.hit(x, y, b) then
+      local sample = b.item.units[1]
+      if Battle.selected and Battle.selected ~= sample then
+        local ok = select(1, Units.canMerge(Battle.selected, sample))
+        if ok then
+          -- If selected is in this same stack, merge two from the stack.
+          if Units.stackKey(Battle.selected) == b.item.key and b.item.count >= 2 then
+            local other = b.item.units[1]
+            if other == Battle.selected then other = b.item.units[2] end
+            Game.tryMerge(Battle.selected, other)
+          else
+            Game.tryMerge(Battle.selected, sample)
+          end
+          return "consume"
+        end
+      end
+      if Battle.selected == sample then
+        Battle.clearSelect()
+      else
+        Battle.select(sample)
+        Audio.play("click")
+      end
+      return "consume"
+    end
+  end
+
+  local fieldU = Battle.unitAtPoint(x, y, 34)
+  if fieldU then
+    if Battle.selected and Battle.selected ~= fieldU then
+      local ok = select(1, Units.canMerge(Battle.selected, fieldU))
+      if ok then
+        Game.tryMerge(Battle.selected, fieldU)
+        return "consume"
+      end
+    end
+    if Battle.selected == fieldU then
+      Battle.clearSelect()
+    else
+      Battle.select(fieldU)
+      Audio.play("click")
+    end
+    return "consume"
+  end
+
+  if Battle.inDeploy(x, y) then
+    if Battle.selected then
+      Game.tryPlaceAt(x, y)
+    end
+    return "consume"
+  end
+
+  -- Click empty space deselects.
+  if Battle.selected then
+    Battle.clearSelect()
+    return "consume"
+  end
+  return nil
+end
+
+return UI

@@ -1,0 +1,13 @@
+# Pack / build outputs
+delivery/
+release/
+web/
+*.love
+Slot.exe
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*.swp
+*~
+.cache/

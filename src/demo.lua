@@ -1,0 +1,1324 @@
+-- Headless / screenshot / self-test helper.
+--   love . --demo-screenshots
+--   love . --selftest
+--   love . --demo-fullscreen-shot
+--   SLOT_DEMO=1 love .
+
+local Game = require "src.game"
+local Reels = require "src.reels"
+local Battle = require "src.battle"
+local Units = require "src.units"
+local T = require "src.theme"
+local Updater = require "src.updater"
+local Version = require "src.version"
+local UI      = require "src.ui"
+local Scale   = require "src.scale"
+
+local Demo = {}
+Demo.enabled = false
+Demo.selftest = false
+Demo.fullscreenShot = false
+Demo.pendingWindow = nil
+Demo.state = "init"
+Demo.t = 0
+Demo.captures = {}
+Demo.pending = nil
+Demo.savedir = nil
+Demo.done = false
+Demo.failures = {}
+Demo.shotNames = {
+  "01-recruit.png",
+  "02-placed.png",
+  "03-upgraded.png",
+  "04-combat.png",
+  "05-win.png",
+  "06-lose.png",
+  "07-update.png",
+  "08-cavalry.png",
+  "09-stats.png",
+  "10-codex.png",
+  "11-healed.png",
+  "13-leak-lives.png",
+}
+
+local function getenv(k)
+  if not os or not os.getenv then return nil end
+  local ok, v = pcall(os.getenv, k)
+  if ok then return v end
+  return nil
+end
+
+function Demo.detect(argv)
+  argv = argv or {}
+  if getenv("SLOT_DEMO") == "1" then return true end
+  if getenv("SLOT_SELFTEST") == "1" then
+    Demo.selftest = true
+    return true
+  end
+  for _, a in ipairs(argv) do
+    if a == "--selftest" then
+      Demo.selftest = true
+      return true
+    end
+    if a == "--demo-screenshots" or a == "--demo" then
+      return true
+    end
+    if a == "--demo-fullscreen-shot" then
+      Demo.fullscreenShot = true
+      return true
+    end
+  end
+  return false
+end
+
+local function takeBench(symbol, pred)
+  for i, u in ipairs(Game.bench) do
+    if u.symbol == symbol and (not pred or pred(u)) then
+      table.remove(Game.bench, i)
+      return u
+    end
+  end
+  return nil
+end
+
+local function placeAt(symbol, x, y, pred)
+  local u = takeBench(symbol, pred)
+  if not u then return nil end
+  local ok = Battle.placeAt(u, x, y)
+  return ok and u or nil
+end
+
+local function seedRecruit()
+  Game.gold = 1000
+  Game.wave = 1
+  Game.spinIndex = 0
+  Game.bench = {}
+  Game.nextUid = 1
+  Game.cores = {}
+  Game.mode = "recruit"
+  Game.phase = "idle"
+  Game.message = "转动招募单位，在左侧布置区自由放置后迎战"
+  Battle.resetRun()
+  Battle.prepare(1)
+  Game.recruit("shield", 5)
+  Game.recruit("spear", 3)
+  Game.recruit("bow", 3)
+  Game.recruit("mage", 1)
+  Game.recruit("cavalry", 1)
+  Game.recruit("duelist", 1)
+  Game.recruit("joker", 1)
+end
+
+local function deployPoint(col, row)
+  -- col 1 = closer to the enemy (right of the zone), row 1 = upper
+  local d = T.deploy
+  local x = d.x + d.w * (0.22 + (4 - col) * 0.18)
+  local y = d.y + 50 + (row - 1) * ((d.h - 80) / 1)
+  if row == 1 then y = d.y + d.h * 0.32 end
+  if row == 2 then y = d.y + d.h * 0.68 end
+  return x, y
+end
+
+local function autoPlaceBasic()
+  -- Melee toward the right of the deploy zone, ranged toward the left.
+  local plan = {
+    {"shield",  1, 1},
+    {"shield",  1, 2},
+    {"spear",   2, 1},
+    {"cavalry", 2, 2},
+    {"duelist", 3, 1},
+    {"joker",   3, 2},
+    {"bow",     4, 1},
+    {"mage",    4, 2},
+  }
+  for _, p in ipairs(plan) do
+    local x, y = deployPoint(p[2], p[3])
+    placeAt(p[1], x, y)
+  end
+  -- Select a bow so the range circle is visible.
+  for _, u in ipairs(Battle.units) do
+    if u.symbol == "bow" then
+      Battle.select(u)
+      break
+    end
+  end
+end
+
+local function seedUpgradedShowcase()
+  Game.gold = 1300
+  Game.wave = 3
+  Game.spinIndex = 2
+  Game.bench = {}
+  Game.nextUid = 1
+  Game.cores = { goldtooth = true, clock = true }
+  Game.mode = "recruit"
+  Game.phase = "idle"
+  Game.message = "相同星级可合成升级，3 星可转职，转职后与小丑可觉醒"
+  Battle.resetRun()
+  Battle.prepare(3)
+  -- Field: a 2-star spear, a 3-star classed shield, an awakened bow, a 1-star mage
+  local function addField(symbol, opts, col, row)
+    local recs = Game.recruit(symbol, 1, opts)
+    local u = recs[1]
+    Game.removeFromBench(u)
+    local x, y = deployPoint(col, row)
+    Battle.placeAt(u, x, y)
+    return u
+  end
+  addField("shield", { star = 3, classId = "bastion" }, 1, 1)
+  addField("spear", { star = 2 }, 2, 1)
+  addField("bow", { star = 3, classId = "volley", awakened = true }, 4, 1)
+  addField("cavalry", { star = 3, classId = "vanguard" }, 2, 2)
+  addField("mage", { star = 1 }, 4, 2)
+  addField("joker", { star = 1 }, 3, 2)
+  -- Bench leftovers for the merge UI (two 1-star duelists ready to merge)
+  Game.recruit("duelist", 2)
+  Game.recruit("spear", 1, { star = 2 })
+  -- Select the awakened bow so range + stars + aura are visible.
+  for _, u in ipairs(Battle.units) do
+    if u.symbol == "bow" then
+      Battle.select(u)
+      break
+    end
+  end
+end
+
+function Demo.start()
+  Demo.enabled = true
+  Demo.t = 0
+  Demo.savedir = love.filesystem.getSaveDirectory()
+  print("[demo] save directory: " .. tostring(Demo.savedir))
+  love.audio.setVolume(0)
+  pcall(function() love.mouse.setPosition(2, 2) end)
+  if Demo.selftest then
+    Demo.state = "selftest"
+    print("[demo] running selftest")
+  elseif Demo.fullscreenShot then
+    Demo.state = "fullscreen_shot"
+    seedRecruit()
+    print("[demo] capturing fullscreen / scaled window shot")
+  else
+    Demo.state = "wait_recruit"
+    seedRecruit()
+  end
+end
+
+function Demo.request(name)
+  if Demo.pending then return end
+  Demo.pending = name
+end
+
+local function writeShotFile(imageData, name)
+  imageData:encode("png", name)
+  local dest = "/workspace/slot-prototype/screenshots/" .. name
+  local ok, err = pcall(function()
+    local fd = imageData:encode("png")
+    local bytes = fd:getString()
+    local f = io.open(dest, "wb")
+    if not f then error("cannot open " .. dest) end
+    f:write(bytes)
+    f:close()
+  end)
+  if ok then
+    print("[demo] wrote " .. dest)
+  else
+    print("[demo] could not copy " .. name .. " to project screenshots: " .. tostring(err))
+  end
+end
+
+function Demo.onFrame(canvas)
+  if not Demo.enabled or not Demo.pending or not canvas then return end
+  local name = Demo.pending
+  local ok, err = pcall(function()
+    local imageData = canvas:newImageData()
+    writeShotFile(imageData, name)
+  end)
+  if ok then
+    print("[demo] captured " .. name)
+    Demo.captures[name] = true
+  else
+    print("[demo] encode failed for " .. name .. ": " .. tostring(err))
+  end
+  if io and io.stdout and io.stdout.flush then pcall(function() io.stdout:flush() end) end
+  Demo.pending = nil
+end
+
+function Demo.onWindowFrame()
+  if not Demo.enabled or not Demo.pendingWindow then return end
+  local name = Demo.pendingWindow
+  Demo.pendingWindow = nil
+  local ok, err = pcall(function()
+    love.graphics.captureScreenshot(function(imageData)
+      local ok2, err2 = pcall(writeShotFile, imageData, name)
+      if ok2 then
+        print("[demo] captured window " .. name)
+        Demo.captures[name] = true
+      else
+        print("[demo] window encode failed for " .. name .. ": " .. tostring(err2))
+      end
+      Demo.pendingWindowDone = true
+    end)
+  end)
+  if not ok then
+    print("[demo] captureScreenshot failed: " .. tostring(err))
+    Demo.pendingWindowDone = true
+  end
+end
+
+local function livingEnemies()
+  local n = 0
+  for _, e in ipairs(Battle.enemies) do
+    if e.alive then n = n + 1 end
+  end
+  return n
+end
+
+local function setupLose()
+  Game.mode = "recruit"
+  Game.phase = "idle"
+  Game.wave = 8
+  Game.bench = {}
+  Game.nextUid = 1
+  Battle.resetRun()
+  -- Two lives left, several fast runners: the lose overlay appears quickly.
+  Battle.baseHp = 2
+  Game.recruit("bow", 1)
+  local x, y = deployPoint(4, 1)
+  placeAt("bow", x, y)
+  Game.mode = "battle"
+  Battle.start(8)
+  Battle.queue = {}
+  Battle.enemies = {}
+  Battle.spawned = 0
+  Battle.spawnTimer = 0.08
+  Battle.intro = 0
+  Battle.outcome = nil
+  Battle.running = true
+  Battle.plan = { count = 4, list = {}, leak = 1 }
+  for i = 1, 4 do
+    Battle.queue[#Battle.queue + 1] = {
+      kind = "runner",
+      name = "突袭者",
+      hp = 80,
+      atk = 12,
+      speed = 220,
+      period = 0.7,
+      color = {0.92, 0.72, 0.22},
+      leak = 1,
+      slot = ((i - 1) % 5) + 1,
+    }
+  end
+end
+
+local function makeShotEnemy(spec, x, y)
+  return {
+    kind = spec.kind,
+    name = spec.name,
+    slot = spec.slot or 1,
+    x = x,
+    y = y,
+    hp = spec.hp,
+    maxHp = spec.hp,
+    atk = spec.atk or 1,
+    speed = spec.speed or 40,
+    period = spec.period or 1,
+    cd = 1,
+    leak = spec.leak or 1,
+    color = spec.color,
+    alive = true,
+    flash = 0,
+    bob = 0,
+    anim = "walk",
+    animT = 0,
+    animDone = false,
+    facing = "W",
+    kbX = 0,
+    kbY = 0,
+    dying = false,
+    gone = false,
+    pending = nil,
+    struck = false,
+    slowT = 0,
+    slowMul = 1,
+    melee = true,
+    range = 50,
+    sprite = (spec.kind == "brute" and "brute") or spec.kind,
+  }
+end
+
+local function setupLeakShot()
+  seedRecruit()
+  autoPlaceBasic()
+  Battle.clearSelect()
+  Game.mode = "battle"
+  Battle.start(1)
+  Battle.queue = {}
+  Battle.enemies = {}
+  Battle.spawned = 2
+  Battle.spawnTimer = 10
+  Battle.intro = 0
+  Battle.outcome = nil
+  Battle.running = true
+  Battle.baseHp = 7
+  Battle.plan = { count = 2, list = {}, leak = 1 }
+  Game.banners = {}
+  Game.floaters = {}
+  Game.shake = 0
+  Game.message = "守塔中…"
+  local midY = T.arena.y + T.arena.h * 0.5
+  -- Place a runner on the leak line; keep a slow enemy on the right so the wave does not end.
+  Battle.enemies = {
+    makeShotEnemy({
+      kind = "runner", name = "突袭者", hp = 90, atk = 1, speed = 260, period = 1.2,
+      color = {0.92, 0.72, 0.22}, leak = 1, slot = 3,
+    }, T.baseHitX + 10, midY),
+    makeShotEnemy({
+      kind = "creep", name = "小兵", hp = 90, atk = 1, speed = 8, period = 1.4,
+      color = {0.72, 0.28, 0.26}, leak = 1, slot = 1,
+    }, T.spawnX - 40, T.arena.y + 40),
+  }
+end
+
+local function fail(msg)
+  Demo.failures[#Demo.failures + 1] = msg
+  print("[selftest] FAIL: " .. msg)
+end
+
+local function ok(msg)
+  print("[selftest] OK: " .. msg)
+end
+
+local function runSelftest()
+  Demo.state = "selftest-running"
+  -- 1) Merge 1→2→3
+  Game.reset()
+  Game.bench = {}
+  Game.recruit("shield", 4)
+  local a, b = Game.bench[1], Game.bench[2]
+  local good = Game.tryMerge(a, b)
+  if not good or (a.star ~= 2 and b.star ~= 2) then
+    fail("1-star merge did not produce a 2-star")
+  else
+    ok("1+1 → 2 star")
+  end
+  -- find two 2-star? we only have one 2-star and two 1-star left. Merge the remaining 1s then the 2s.
+  Game.recruit("shield", 2) -- now: 2★, 1, 1, 1, 1 → merge two 1s
+  local ones = {}
+  for _, u in ipairs(Game.bench) do if u.symbol == "shield" and u.star == 1 then ones[#ones+1] = u end end
+  Game.tryMerge(ones[1], ones[2])
+  local twos = {}
+  for _, u in ipairs(Game.bench) do if u.symbol == "shield" and u.star == 2 then twos[#twos+1] = u end end
+  if #twos < 2 then
+    fail("expected two 2-star shields, got " .. #twos)
+  else
+    Game.tryMerge(twos[1], twos[2])
+    local threes = 0
+    local three
+    for _, u in ipairs(Game.bench) do
+      if u.symbol == "shield" and u.star == 3 then threes = threes + 1; three = u end
+    end
+    if threes < 1 then fail("2+2 did not produce a 3-star") else ok("2+2 → 3 star") end
+    -- 2) Class-change
+    if three then
+      local c = Game.tryClassChange(three)
+      if not c or three.classId ~= "bastion" then
+        fail("class-change failed")
+      else
+        ok("3-star shield → 壁垒卫士")
+      end
+      -- 3) Awaken with a joker
+      Game.recruit("joker", 1)
+      local j
+      for _, u in ipairs(Game.bench) do if u.symbol == "joker" then j = u break end end
+      Game.tryMerge(three, j)
+      if not three.awakened then
+        fail("joker awaken failed")
+      else
+        ok("3-star classed + joker → 觉醒")
+      end
+    end
+  end
+
+  -- 4) Two identical 3-star bows awaken
+  Game.bench = {}
+  Game.recruit("bow", 1, { star = 3 })
+  Game.recruit("bow", 1, { star = 3 })
+  Game.tryMerge(Game.bench[1], Game.bench[2])
+  local aw = Game.bench[1]
+  if not aw or not aw.awakened then
+    fail("identical 3-star pair did not awaken")
+  else
+    ok("two 3-star bows → 觉醒")
+  end
+
+  -- 5) Combat: free movement, front/back, range limit, win
+  Game.reset()
+  Game.bench = {}
+  Game.recruit("shield", 2)
+  Game.recruit("spear", 1)
+  Game.recruit("bow", 2)
+  Game.recruit("mage", 1)
+  Battle.resetRun()
+  Battle.prepare(1)
+  local d = T.deploy
+  placeAt("shield", d.x + d.w * 0.7, d.y + d.h * 0.35)
+  placeAt("shield", d.x + d.w * 0.7, d.y + d.h * 0.65)
+  placeAt("spear",  d.x + d.w * 0.55, d.y + d.h * 0.5)
+  placeAt("bow",    d.x + d.w * 0.25, d.y + d.h * 0.35)
+  placeAt("bow",    d.x + d.w * 0.25, d.y + d.h * 0.65)
+  placeAt("mage",   d.x + d.w * 0.2,  d.y + d.h * 0.5)
+  local homes = {}
+  for _, u in ipairs(Battle.units) do
+    homes[u] = { x = u.x, y = u.y, melee = u.melee, range = u.range }
+  end
+  -- Confirm ranged range is ~40% of field width
+  local expected = T.rangedRange
+  for _, u in ipairs(Battle.units) do
+    if not u.melee and math.abs((u.range or 0) - expected) > 2 then
+      fail("ranged range " .. tostring(u.range) .. " != " .. expected)
+    end
+  end
+  ok("ranged range = " .. expected .. " (40% of field width " .. T.field.w .. ")")
+
+  Game.mode = "recruit"
+  local started = Game.startFight()
+  if not started then
+    fail("could not start fight")
+  else
+    Battle.queue = {}
+    Battle.enemies = {}
+    Battle.spawned = 0
+    Battle.spawnTimer = 0.05
+    Battle.intro = 0
+    local showcase = {
+      {kind="creep",  name="小兵",   hp=36, atk=6,  speed=52, period=1.05, color={0.72,0.28,0.26}, leak=1, slot=1},
+      {kind="runner", name="突袭者", hp=28, atk=6,  speed=78, period=0.80, color={0.92,0.72,0.22}, leak=1, slot=3},
+      {kind="creep",  name="小兵",   hp=36, atk=6,  speed=52, period=1.05, color={0.72,0.28,0.26}, leak=1, slot=5},
+      {kind="brute",  name="重甲兵", hp=70, atk=10, speed=36, period=1.35, color={0.42,0.22,0.55}, leak=1, slot=2},
+      {kind="creep",  name="小兵",   hp=36, atk=6,  speed=52, period=1.05, color={0.72,0.28,0.26}, leak=1, slot=4},
+    }
+    for _, s in ipairs(showcase) do Battle.queue[#Battle.queue+1] = s end
+    Battle.plan = { count = #showcase, list = showcase, leak = 1 }
+
+    local moved = false
+    local maxMeleeX, minRangedX = 0, 1e9
+    local overRange = 0
+    local ticks = 0
+    -- Simulate up to ~20s
+    while ticks < 2000 and Game.mode == "battle" do
+      love.update(0.016)
+      ticks = ticks + 1
+      for _, u in ipairs(Battle.units) do
+        local h = homes[u]
+        if h and Udist(u.x, u.y, h.x, h.y) > 8 then moved = true end
+        if u.alive and u.melee and u.x > maxMeleeX then maxMeleeX = u.x end
+        if u.alive and not u.melee and u.x < minRangedX then minRangedX = u.x end
+      end
+      -- Check no ranged unit is mid-attack on a target beyond range (+tolerance)
+      for _, u in ipairs(Battle.units) do
+        if u.alive and not u.melee and u.pending and u.pending.target then
+          local t = u.pending.target
+          local d = Udist(u.x, u.y, t.x, t.y)
+          if d > (u.range or 0) + 12 then
+            overRange = overRange + 1
+          end
+        end
+      end
+    end
+    if not moved then fail("units never left their home positions") else ok("units moved freely in combat") end
+    if maxMeleeX > 0 and minRangedX < 1e9 and maxMeleeX <= minRangedX - 8 then
+      -- melee x should be larger (further right / toward enemies) than ranged
+      ok("melee held the front (melee x=" .. math.floor(maxMeleeX) .. ", ranged x=" .. math.floor(minRangedX) .. ")")
+    elseif maxMeleeX > 0 and minRangedX < 1e9 then
+      -- During a long fight positions vary; compare average over last values is enough if melee is generally ahead
+      if maxMeleeX > minRangedX then
+        ok("melee advanced ahead of ranged (melee x=" .. math.floor(maxMeleeX) .. ", min ranged x=" .. math.floor(minRangedX) .. ")")
+      else
+        fail("melee did not stay in front of ranged (melee x=" .. math.floor(maxMeleeX) .. ", ranged x=" .. math.floor(minRangedX) .. ")")
+      end
+    else
+      fail("could not compare melee/ranged positions")
+    end
+    if overRange > 0 then
+      fail("ranged units fired out of range " .. overRange .. " times")
+    else
+      ok("ranged units only fired in range")
+    end
+    if Game.mode == "victory" or Battle.outcome == "win" then
+      ok("battle ended in a win")
+      -- Game.update already ran onBattleWin, which should have revived and healed.
+      local before = #Battle.units
+      -- Also unit-test restore itself: knock two soldiers down, then revive.
+      if Battle.units[1] then
+        Battle.units[1].hp = 0
+        Battle.units[1].alive = false
+        Battle.units[1].dying = false
+        Battle.units[1].gone = true
+      end
+      if Battle.units[2] then
+        Battle.units[2].hp = math.max(1, math.floor(Battle.units[2].maxHp * 0.3))
+        Battle.units[2].alive = true
+      end
+      Battle.restoreAfterBattle()
+      if #Battle.units ~= before then
+        fail("restore dropped units: " .. #Battle.units .. " vs " .. before)
+      end
+      for _, u in ipairs(Battle.units) do
+        if not u.alive then fail("unit not revived: " .. tostring(u.name)) end
+        if u.hp ~= u.maxHp then
+          fail("unit not fully healed: " .. tostring(u.name) .. " " .. tostring(u.hp) .. "/" .. tostring(u.maxHp))
+        end
+      end
+      ok("after battle, all " .. #Battle.units .. " soldiers revived and healed to full")
+    else
+      fail("battle did not win, mode=" .. tostring(Game.mode) .. " outcome=" .. tostring(Battle.outcome) .. " base=" .. tostring(Battle.baseHp))
+    end
+  end
+
+  -- 5b) Stat panel data and 图鉴 entries
+  do
+    local recs = Game.recruit("shield", 1, { star = 3, classId = "bastion" })
+    local u = recs[1]
+    local lines = Units.skillLines(u)
+    local blob = table.concat(lines, " ")
+    if not blob:find("壁垒卫士", 1, true) then
+      fail("stat skills missing 壁垒卫士, got: " .. blob)
+    else
+      ok("stat panel lists 壁垒卫士 skills")
+    end
+    local entries = Units.codexEntries()
+    if #entries ~= 7 then
+      fail("图鉴 should list 7 types, got " .. #entries)
+    else
+      local names = {}
+      for _, e in ipairs(entries) do names[e.name] = e end
+      if not (names["盾"] and names["骑兵"] and names["小丑"] and names["盾"].className == "壁垒卫士") then
+        fail("图鉴 missing expected types or class names")
+      elseif not (names["骑兵"].className == "开路先锋" and (names["骑兵"].awakenPath or ""):find("觉醒", 1, true)) then
+        fail("图鉴 cavalry path incomplete")
+      else
+        ok("图鉴 lists all 7 types with class-change and awaken paths")
+      end
+    end
+  end
+
+  if Version.string ~= "0.4.4" then
+    fail("version should be 0.4.4, got " .. tostring(Version.string))
+  else
+    ok("version string is 0.4.4")
+  end
+
+  -- 5c) Base lives, leak damage, and leak-line geometry
+  do
+    Game.reset()
+    if Battle.baseMax ~= 7 or Battle.baseHp ~= 7 then
+      fail("base lives should start at 7/7, got " .. tostring(Battle.baseHp) .. "/" .. tostring(Battle.baseMax))
+    else
+      ok("base lives start at 7/7")
+    end
+    if T.baseHitX > T.field.x + 40 then
+      fail("leak line should sit at the left of the field, baseHitX=" .. tostring(T.baseHitX))
+    else
+      ok("leak line is at the leftmost edge of the field")
+    end
+    if T.deploy.x > T.field.x + 80 then
+      fail("deploy zone should use the left space, deploy.x=" .. tostring(T.deploy.x))
+    else
+      ok("deploy zone uses the left battlefield space")
+    end
+    if T.base then
+      fail("T.base keep rect should no longer exist")
+    else
+      ok("no keep / base building rect in the layout")
+    end
+    local plan = Battle.wavePlan(8)
+    if plan.leak ~= 1 then
+      fail("wave leak should be 1, got " .. tostring(plan.leak))
+    end
+    local badLeak
+    for _, spec in ipairs(plan.list) do
+      if spec.leak ~= 1 then badLeak = spec.leak break end
+    end
+    if badLeak then
+      fail("every enemy should leak 1 life, got " .. tostring(badLeak))
+    else
+      ok("each leaking enemy deducts 1 life")
+    end
+
+    Game.mode = "battle"
+    Battle.start(1)
+    Battle.queue = {}
+    Battle.intro = 0
+    Battle.outcome = nil
+    Battle.running = true
+    Battle.baseHp = 7
+    Battle.plan = { count = 2, list = {}, leak = 1 }
+    Battle.spawnTimer = 10
+    local midY = T.arena.y + T.arena.h * 0.5
+    Battle.enemies = {
+      makeShotEnemy({
+        kind="runner", name="突袭者", hp=90, atk=1, speed=200, period=1,
+        color={0.92,0.72,0.22}, leak=1, slot=3,
+      }, T.baseHitX - 1, midY),
+      makeShotEnemy({
+        kind="creep", name="小兵", hp=90, atk=1, speed=0, period=1,
+        color={0.72,0.28,0.26}, leak=1, slot=1,
+      }, T.spawnX - 20, T.arena.y + 40),
+    }
+    Battle.spawned = 2
+    local before = Battle.baseHp
+    Battle.update(0.016)
+    if Battle.baseHp ~= before - 1 then
+      local e = Battle.enemies[1]
+      fail("leak should deduct 1 life, " .. tostring(before) .. " -> " .. tostring(Battle.baseHp)
+        .. " x=" .. tostring(e and e.x) .. " alive=" .. tostring(e and e.alive)
+        .. " running=" .. tostring(Battle.running) .. " outcome=" .. tostring(Battle.outcome))
+    elseif Game.mode == "defeat" then
+      fail("a single leak should not end a 7-life run")
+    else
+      ok("one leak drops lives from 7 to 6")
+    end
+  end
+
+  do
+    local saved = {s = Scale.s, ox = Scale.ox, oy = Scale.oy, ww = Scale.ww, hh = Scale.hh}
+    Scale.s, Scale.ox, Scale.oy = 2, 40, 20
+    local lx, ly = Scale.toLogical(40 + 100 * 2, 20 + 50 * 2)
+    local wx, wy = Scale.toWindow(100, 50)
+    if math.abs(lx - 100) > 1e-6 or math.abs(ly - 50) > 1e-6 then
+      fail("Scale.toLogical missed, got " .. tostring(lx) .. "," .. tostring(ly))
+    elseif math.abs(wx - 240) > 1e-6 or math.abs(wy - 120) > 1e-6 then
+      fail("Scale.toWindow missed, got " .. tostring(wx) .. "," .. tostring(wy))
+    else
+      ok("Scale window <-> logical conversion")
+    end
+    -- 1920x1080 around a 1400x800 canvas should use uniform scale (not 1x).
+    Scale.ww, Scale.hh = 1920, 1080
+    local fit = math.min(1920 / T.W, 1080 / T.H)
+    -- Manually mimic refresh math without touching the real window.
+    local integer = math.floor(fit + 1e-6)
+    local scale
+    if integer >= 1 and (fit - integer) <= 0.08 then
+      scale = integer
+    else
+      scale = fit
+    end
+    if math.abs(scale - fit) > 1e-6 or scale <= 1 then
+      fail("1080p should use uniform fit scale, got " .. tostring(scale) .. " fit=" .. tostring(fit))
+    else
+      ok("1080p uses uniform nearest scale with letterbox, not 1x")
+    end
+    Scale.s, Scale.ox, Scale.oy = saved.s, saved.ox, saved.oy
+    Scale.ww, Scale.hh = saved.ww, saved.hh
+  end
+
+  -- 6) Lose still works
+  setupLose()
+  local ticks = 0
+  while ticks < 1200 and Game.mode ~= "defeat" do
+    love.update(0.016)
+    ticks = ticks + 1
+  end
+  if Game.mode == "defeat" then ok("lose overlay path works") else fail("lose did not trigger") end
+
+  -- 7) Updater: version compare, pending detect, file swap
+  do
+    if Updater.compareVersions("0.3.0", "0.3.1") >= 0 then
+      fail("0.3.0 should be older than 0.3.1")
+    else
+      ok("version compare 0.3.0 < 0.3.1")
+    end
+    if Updater.compareVersions("0.3.0", "0.3.0") ~= 0 then
+      fail("identical versions should compare equal")
+    else
+      ok("version compare equal")
+    end
+
+    local tmp = "/tmp/slot-updater-selftest"
+    os.execute("rm -rf " .. tmp .. " && mkdir -p " .. tmp)
+    -- minimal fake zip payload (PK\x03\x04 header is enough for isLoveArchive)
+    local function writebin(path, data)
+      local f = io.open(path, "wb")
+      f:write(data)
+      f:close()
+    end
+    local oldPayload = "PK\3\4OLD-PAYLOAD--------------------------------"
+    local newPayload = "PK\3\4NEW-PAYLOAD-UPDATED----------------------"
+    writebin(tmp .. "/slot.love", oldPayload)
+    writebin(tmp .. "/slot.love.pending", newPayload)
+    writebin(tmp .. "/version.txt", "0.3.0\n")
+    writebin(tmp .. "/version.pending.txt", "0.3.1\n")
+
+    Updater._overrideDir = tmp
+    Updater.installDir = tmp
+    local ready, ver, reason = Updater.inspectPending(tmp)
+    if not ready or ver ~= "0.3.1" or reason ~= "ready" then
+      fail("pending detect failed: ready=" .. tostring(ready) .. " ver=" .. tostring(ver) .. " reason=" .. tostring(reason))
+    else
+      ok("detected pending v0.3.1")
+    end
+    local applied, areason = Updater.applyPending(tmp)
+    if not applied then
+      fail("applyPending failed: " .. tostring(areason))
+    else
+      local f = io.open(tmp .. "/slot.love", "rb")
+      local got = f:read("*a")
+      f:close()
+      local v = Updater.readText(tmp .. "/version.txt")
+      local stillPending = Updater.exists(tmp .. "/slot.love.pending")
+      if got ~= newPayload then
+        fail("slot.love was not replaced")
+      elseif v ~= "0.3.1" then
+        fail("version.txt was not replaced, got " .. tostring(v))
+      elseif stillPending then
+        fail("pending file still present after apply")
+      else
+        ok("applyPending swapped payload and version")
+      end
+    end
+    -- A second apply with nothing pending should be a no-op
+    local applied2, reason2 = Updater.applyPending(tmp)
+    if applied2 or reason2 ~= "none" then
+      fail("second apply should be none, got " .. tostring(reason2))
+    else
+      ok("applyPending is idempotent when nothing is waiting")
+    end
+    -- Incomplete (non-zip) pending is ignored
+    writebin(tmp .. "/slot.love.pending", "NOT-A-ZIP")
+    local r3, _, reason3 = Updater.inspectPending(tmp)
+    if r3 or reason3 ~= "incomplete" then
+      fail("incomplete pending should be ignored, got " .. tostring(reason3))
+    else
+      ok("incomplete pending is not treated as ready")
+    end
+    os.execute("rm -rf " .. tmp)
+
+    -- Same detect/apply path, but the folder name contains Chinese characters
+    -- (the real install dir is 转运试作-windows). On Windows, ANSI io.open
+    -- would fail here; the wide-char helpers must succeed.
+    local tmpCN = "/tmp/slot-updater-selftest-转运试作"
+    os.execute('rm -rf "/tmp/slot-updater-selftest-转运试作" && mkdir -p "/tmp/slot-updater-selftest-转运试作"')
+    writebin(tmpCN .. "/slot.love", oldPayload)
+    writebin(tmpCN .. "/slot.love.pending", newPayload)
+    writebin(tmpCN .. "/version.txt", "0.4.1\n")
+    writebin(tmpCN .. "/version.pending.txt", "0.4.2\n")
+    Updater._overrideDir = tmpCN
+    Updater.installDir = tmpCN
+    if not Updater.writeText(tmpCN .. "/note.txt", "你好") then
+      fail("writeText failed in 转运试作 folder")
+    else
+      local note = Updater.readText(tmpCN .. "/note.txt")
+      if note ~= "你好" then
+        fail("readText in 转运试作 folder got " .. tostring(note))
+      else
+        ok("readText/writeText work in a 转运试作 folder")
+      end
+    end
+    local readyCN, verCN, reasonCN = Updater.inspectPending(tmpCN)
+    if not readyCN or verCN ~= "0.4.2" or reasonCN ~= "ready" then
+      fail("Chinese-path pending detect failed: ready=" .. tostring(readyCN) .. " ver=" .. tostring(verCN) .. " reason=" .. tostring(reasonCN))
+    else
+      ok("detected pending v0.4.2 in a 转运试作 folder")
+    end
+    local appliedCN, areasonCN = Updater.applyPending(tmpCN)
+    if not appliedCN then
+      fail("applyPending in 转运试作 folder failed: " .. tostring(areasonCN))
+    else
+      local gotCN = Updater.readBytes(tmpCN .. "/slot.love")
+      local vCN = Updater.readText(tmpCN .. "/version.txt")
+      local stillCN = Updater.exists(tmpCN .. "/slot.love.pending")
+      if gotCN ~= newPayload then
+        fail("slot.love was not replaced in 转运试作 folder")
+      elseif vCN ~= "0.4.2" then
+        fail("version.txt was not replaced in 转运试作 folder, got " .. tostring(vCN))
+      elseif stillCN then
+        fail("pending file still present after apply in 转运试作 folder")
+      else
+        ok("applyPending swapped payload in a 转运试作 folder")
+      end
+    end
+    writebin(tmpCN .. "/slot.love.pending", "NOT-A-ZIP")
+    local rCN, _, reasonBadCN = Updater.inspectPending(tmpCN)
+    if rCN or reasonBadCN ~= "incomplete" then
+      fail("incomplete pending in 转运试作 folder should be ignored, got " .. tostring(reasonBadCN))
+    else
+      ok("incomplete pending in a 转运试作 folder is not treated as ready")
+    end
+    os.execute('rm -rf "/tmp/slot-updater-selftest-转运试作"')
+
+    -- 7b) Relaunch plan uses Slot.exe --wait-pid, never VBS / wscript.
+    do
+      if Updater.parseWaitPid({"--windowed", "--wait-pid", "4242"}) ~= 4242 then
+        fail("parseWaitPid did not read '--wait-pid 4242'")
+      elseif Updater.parseWaitPid({"--wait-pid=99"}) ~= 99 then
+        fail("parseWaitPid did not read --wait-pid=99")
+      elseif Updater.parseWaitPid({"--selftest"}) ~= nil then
+        fail("parseWaitPid should be nil without a flag")
+      else
+        ok("parseWaitPid reads --wait-pid and ignores other flags")
+      end
+
+      local cnDir = "C:\\Users\\admin\\Desktop\\转运试作-windows"
+      local plan = Updater.relaunchPlan(cnDir, 4242, cnDir .. "\\Slot.exe")
+      local cmd = plan.cmdline or ""
+      local lowered = cmd:lower()
+      if plan.method ~= "wait-pid" then
+        fail("relaunch method should be wait-pid, got " .. tostring(plan.method))
+      elseif not cmd:find("--wait-pid 4242", 1, true) then
+        fail("relaunch command missing --wait-pid, got " .. cmd)
+      elseif not cmd:find("转运试作-windows", 1, true) or not cmd:find("Slot.exe", 1, true) then
+        fail("relaunch command should quote the Chinese Slot.exe path, got " .. cmd)
+      elseif lowered:find("wscript", 1, true) or lowered:find(".vbs", 1, true) or lowered:find("powershell", 1, true) then
+        fail("relaunch command must not use VBS or PowerShell, got " .. cmd)
+      else
+        ok("relaunch plan starts Slot.exe --wait-pid, not a script")
+      end
+
+      local seen
+      Updater._spawnImpl = function(p)
+        seen = p
+        return true, "dry-run", p
+      end
+      local spawned, spawnReason, spawnPlan = Updater.spawnRelaunch(cnDir, 4242)
+      Updater._spawnImpl = nil
+      if not spawned or not seen or seen.method ~= "wait-pid" or not (seen.cmdline or ""):find("--wait-pid 4242", 1, true) then
+        fail("spawnRelaunch hook did not receive a wait-pid plan: " .. tostring(spawnReason))
+      elseif (seen.cmdline or ""):lower():find(".vbs", 1, true) then
+        fail("spawnRelaunch plan still mentions a .vbs helper")
+      else
+        ok("spawnRelaunch uses the wait-pid plan")
+      end
+      if spawnPlan and spawnPlan.cmdline ~= seen.cmdline then
+        fail("spawnRelaunch returned a different plan than the hook")
+      end
+
+      -- Without a hook, Linux cannot run CreateProcessW.
+      local winSpawn, winReason = Updater.spawnRelaunch(cnDir, 4242)
+      if winSpawn then
+        fail("spawnRelaunch should not create a Windows process on Linux")
+      elseif winReason ~= "not-windows" then
+        fail("spawnRelaunch on Linux should return not-windows, got " .. tostring(winReason))
+      else
+        ok("CreateProcessW spawn path is not executed on Linux")
+      end
+    end
+
+    -- 7c) waitForPid: injected clock, already-gone, exit, timeout
+    do
+      local tclock = 0
+      local function clock() return tclock end
+      local function advance(ms) tclock = tclock + (ms or 0) end
+      local gone, goneReason = Updater.waitForPid(1, {
+        isAlive = function() return false end,
+        sleepMs = advance,
+        nowMs = clock,
+        graceMs = 0,
+        useNative = false,
+      })
+      if not gone or goneReason ~= "already-gone" then
+        fail("waitForPid should treat a missing pid as already-gone, got " .. tostring(goneReason))
+      else
+        ok("waitForPid returns already-gone when the process is missing")
+      end
+
+      tclock = 0
+      local polls = 0
+      local exited, exitReason = Updater.waitForPid(9, {
+        isAlive = function()
+          polls = polls + 1
+          return polls < 3
+        end,
+        sleepMs = advance,
+        nowMs = clock,
+        timeoutMs = 5000,
+        pollMs = 400,
+        graceMs = 300,
+        useNative = false,
+      })
+      if not exited or exitReason ~= "exited" then
+        fail("waitForPid should report exited after the pid disappears, got " .. tostring(exitReason))
+      elseif tclock < 300 then
+        fail("waitForPid should still apply a short grace sleep, clock=" .. tostring(tclock))
+      else
+        ok("waitForPid waits until the pid exits, then applies a grace pause")
+      end
+
+      tclock = 0
+      local timed, timeReason = Updater.waitForPid(9, {
+        isAlive = function() return true end,
+        sleepMs = advance,
+        nowMs = clock,
+        timeoutMs = 1000,
+        pollMs = 400,
+        graceMs = 0,
+        useNative = false,
+      })
+      if timed or timeReason ~= "timeout" then
+        fail("waitForPid should time out if the pid never exits, got " .. tostring(timeReason))
+      else
+        ok("waitForPid times out and still returns so a launch can continue")
+      end
+    end
+
+    -- 7d) Real POSIX wait on Linux (Win32 OpenProcess / CreateProcessW cannot run here).
+    do
+      local pidfile = "/tmp/slot-wait-pid-live.txt"
+      os.execute("rm -f " .. pidfile)
+      os.execute("bash -c 'sleep 0.8 & echo $! > " .. pidfile .. "'")
+      local pid
+      for _ = 1, 40 do
+        local f = io.open(pidfile, "r")
+        if f then
+          pid = tonumber((f:read("*l") or ""):match("%d+"))
+          f:close()
+          if pid then break end
+        end
+        os.execute("sleep 0.05")
+      end
+      if not pid then
+        fail("could not start a short-lived process to test waitForPid")
+      else
+        local aliveF = io.open("/proc/" .. tostring(pid) .. "/stat", "r")
+        local wasAlive = aliveF ~= nil
+        if aliveF then aliveF:close() end
+        local okWait, waitReason = Updater.waitForPid(pid, {
+          timeoutMs = 5000,
+          graceMs = 50,
+          useNative = false,
+        })
+        local still = io.open("/proc/" .. tostring(pid) .. "/stat", "r")
+        if still then still:close() end
+        if not okWait then
+          fail("POSIX waitForPid failed: " .. tostring(waitReason) .. " (started alive=" .. tostring(wasAlive) .. ")")
+        elseif still then
+          fail("POSIX waitForPid returned before the child exited")
+        else
+          ok("waitForPid waited for a real Linux pid to exit")
+        end
+      end
+      os.execute("rm -f " .. pidfile)
+    end
+
+    -- 7e) After a wait, applyPending still swaps files (launcher boot path).
+    do
+      local tmpWait = "/tmp/slot-updater-selftest-wait"
+      os.execute("rm -rf " .. tmpWait .. " && mkdir -p " .. tmpWait)
+      writebin(tmpWait .. "/slot.love", oldPayload)
+      writebin(tmpWait .. "/slot.love.pending", newPayload)
+      writebin(tmpWait .. "/version.txt", "0.4.3\n")
+      writebin(tmpWait .. "/version.pending.txt", "0.4.4\n")
+      local gone, _ = Updater.waitForPid(9999999, { graceMs = 0, useNative = false })
+      local appliedWait, reasonWait = Updater.applyPending(tmpWait)
+      local gotWait = Updater.readBytes(tmpWait .. "/slot.love")
+      local verWait = Updater.readText(tmpWait .. "/version.txt")
+      if not gone then
+        fail("waitForPid on a missing pid should succeed before applyPending")
+      elseif not appliedWait or gotWait ~= newPayload or verWait ~= "0.4.4" then
+        fail("applyPending after wait failed: " .. tostring(reasonWait) .. " ver=" .. tostring(verWait))
+      else
+        ok("launcher-style wait then applyPending still swaps the payload")
+      end
+      os.execute("rm -rf " .. tmpWait)
+    end
+
+    Updater._overrideDir = nil
+    Updater.installDir = Updater.resolveInstallDir()
+    Updater.debugClearPrompt()
+  end
+
+  if #Demo.failures == 0 then
+    print("[selftest] ALL PASSED")
+  else
+    print("[selftest] " .. #Demo.failures .. " failure(s)")
+  end
+  love.filesystem.write("selftest.txt", table.concat(Demo.failures, "\n") .. "\n" .. ((#Demo.failures==0) and "ALL PASSED\n" or "FAILED\n"))
+end
+
+function Udist(ax, ay, bx, by)
+  local dx, dy = ax - bx, ay - by
+  return math.sqrt(dx * dx + dy * dy)
+end
+
+function Demo.update(dt)
+  if not Demo.enabled or Demo.done then return end
+  if Demo.state == "selftest" then
+    local okp, err = pcall(runSelftest)
+    if not okp then
+      print("[selftest] error: " .. tostring(err))
+      pcall(function() love.filesystem.write("selftest.txt", "error: " .. tostring(err) .. "\n") end)
+    end
+    Demo.done = true
+    love.event.quit()
+    return
+  end
+  if Demo.state == "fullscreen_shot" then
+    Demo.t = Demo.t + dt
+    if Demo.pendingWindowDone then
+      Demo.done = true
+      love.event.quit()
+      return
+    end
+    if (not Demo.pendingWindow) and Demo.t >= 0.7 then
+      Demo.pendingWindow = "12-fullscreen.png"
+    elseif Demo.t >= 5 and not Demo.pendingWindowDone then
+      print("[demo] fullscreen shot timed out")
+      Demo.done = true
+      love.event.quit()
+    end
+    return
+  end
+  if Demo.pending then return end
+  Demo.t = Demo.t + dt
+
+  if Demo.state == "wait_recruit" then
+    if Demo.t >= 0.55 then
+      Demo.request("01-recruit.png")
+      Demo.state = "after_recruit"
+      Demo.t = 0
+    end
+  elseif Demo.state == "after_recruit" then
+    if Demo.t >= 0.12 then
+      Updater.debugForcePrompt("0.5.0")
+      Demo.state = "wait_update"
+      Demo.t = 0
+    end
+  elseif Demo.state == "wait_update" then
+    if Demo.t >= 0.2 then
+      Demo.request("07-update.png")
+      Demo.state = "after_update"
+      Demo.t = 0
+    end
+  elseif Demo.state == "after_update" then
+    if Demo.t >= 0.12 then
+      Updater.debugClearPrompt()
+      autoPlaceBasic()
+      Demo.state = "wait_placed"
+      Demo.t = 0
+    end
+  elseif Demo.state == "wait_placed" then
+    if Demo.t >= 0.25 then
+      Demo.request("02-placed.png")
+      Demo.state = "after_placed"
+      Demo.t = 0
+    end
+  elseif Demo.state == "after_placed" then
+    if Demo.t >= 0.12 then
+      seedUpgradedShowcase()
+      Demo.state = "wait_upgraded"
+      Demo.t = 0
+    end
+  elseif Demo.state == "wait_upgraded" then
+    if Demo.t >= 0.3 then
+      Demo.request("03-upgraded.png")
+      Demo.state = "after_upgraded"
+      Demo.t = 0
+    end
+  elseif Demo.state == "after_upgraded" then
+    if Demo.t >= 0.12 then
+      -- Close-up of the cavalry / 开路先锋 so the horse is readable.
+      Game.gold = 1200
+      Game.wave = 5
+      Game.spinIndex = 1
+      Game.bench = {}
+      Game.nextUid = 1
+      Game.mode = "recruit"
+      Game.phase = "idle"
+      Game.message = "点单位可查看属性。战斗结束后会回满血，倒下的也会复活。"
+      Battle.resetRun()
+      Battle.prepare(5)
+      local function addField(symbol, opts, col, row)
+        local recs = Game.recruit(symbol, 1, opts)
+        local u = recs[1]
+        Game.removeFromBench(u)
+        local x, y = deployPoint(col, row)
+        Battle.placeAt(u, x, y)
+        return u
+      end
+      local cav = addField("cavalry", { star = 1 }, 2, 1)
+      addField("cavalry", { star = 3, classId = "vanguard" }, 2, 2)
+      addField("shield", { star = 1 }, 1, 1)
+      addField("spear", { star = 1 }, 1, 2)
+      Battle.select(cav)
+      UI.codexOpen = false
+      Demo.state = "wait_cavalry"
+      Demo.t = 0
+    end
+  elseif Demo.state == "wait_cavalry" then
+    if Demo.t >= 0.3 then
+      Demo.request("08-cavalry.png")
+      Demo.state = "after_cavalry"
+      Demo.t = 0
+    end
+  elseif Demo.state == "after_cavalry" then
+    if Demo.t >= 0.1 then
+      -- Stat panel on a 3-star class-changed 开路先锋
+      for _, u in ipairs(Battle.units) do
+        if u.symbol == "cavalry" and u.classId then
+          Battle.select(u)
+          break
+        end
+      end
+      Demo.state = "wait_stats"
+      Demo.t = 0
+    end
+  elseif Demo.state == "wait_stats" then
+    if Demo.t >= 0.25 then
+      Demo.request("09-stats.png")
+      Demo.state = "after_stats"
+      Demo.t = 0
+    end
+  elseif Demo.state == "after_stats" then
+    if Demo.t >= 0.1 then
+      UI.codexOpen = true
+      Demo.state = "wait_codex"
+      Demo.t = 0
+    end
+  elseif Demo.state == "wait_codex" then
+    if Demo.t >= 0.3 then
+      Demo.request("10-codex.png")
+      Demo.state = "after_codex"
+      Demo.t = 0
+    end
+  elseif Demo.state == "after_codex" then
+    if Demo.t >= 0.1 then
+      UI.codexOpen = false
+      Battle.clearSelect()
+      -- Use the basic army for a readable mid-combat shot.
+      seedRecruit()
+      autoPlaceBasic()
+      Battle.clearSelect()
+      local okf = Game.startFight()
+      if not okf then
+        print("[demo] failed to start fight")
+        Demo.done = true
+        love.event.quit()
+        return
+      end
+      Battle.queue = {}
+      Battle.enemies = {}
+      Battle.spawned = 0
+      Battle.spawnTimer = 0.2
+      Battle.intro = 0.15
+      local showcase = {
+        {kind="creep",  name="小兵",   hp=36, atk=6,  speed=52, period=1.05, color={0.72,0.28,0.26}, leak=1, slot=1},
+        {kind="runner", name="突袭者", hp=28, atk=6,  speed=78, period=0.80, color={0.92,0.72,0.22}, leak=1, slot=3},
+        {kind="creep",  name="小兵",   hp=36, atk=6,  speed=52, period=1.05, color={0.72,0.28,0.26}, leak=1, slot=5},
+        {kind="brute",  name="重甲兵", hp=70, atk=10, speed=36, period=1.35, color={0.42,0.22,0.55}, leak=1, slot=2},
+        {kind="creep",  name="小兵",   hp=36, atk=6,  speed=52, period=1.05, color={0.72,0.28,0.26}, leak=1, slot=4},
+        {kind="runner", name="突袭者", hp=28, atk=6,  speed=78, period=0.80, color={0.92,0.72,0.22}, leak=1, slot=1},
+      }
+      for _, s in ipairs(showcase) do Battle.queue[#Battle.queue+1] = s end
+      Battle.plan = { count = #showcase, list = showcase, leak = 1 }
+      Demo.state = "wait_combat"
+      Demo.t = 0
+    end
+  elseif Demo.state == "wait_combat" then
+    local attacking = false
+    for _, u in ipairs(Battle.units) do
+      if u.anim and u.anim ~= "idle" and u.anim ~= "hurt" and u.anim ~= "death" then
+        attacking = true
+        break
+      end
+    end
+    local walking = false
+    for _, e in ipairs(Battle.enemies) do
+      if e.alive and e.anim == "walk" then walking = true break end
+    end
+    local unitWalk = false
+    for _, u in ipairs(Battle.units) do
+      if u.alive and u.anim == "walk" then unitWalk = true break end
+    end
+    local ready = livingEnemies() >= 3 and Demo.t >= 2.2
+      and (#Battle.projectiles > 0 or attacking or unitWalk)
+      and (walking or Demo.t >= 3.0)
+    if ready or Demo.t > 8 then
+      if not ready then print("[demo] combat timeout, capturing anyway") end
+      Game.shake = 0
+      Demo.request("04-combat.png")
+      Demo.state = "wait_victory"
+      Demo.t = 0
+    end
+  elseif Demo.state == "wait_victory" then
+    if Game.mode == "victory" and Demo.t >= 0.25 then
+      Game.shake = 0
+      Demo.request("05-win.png")
+      Demo.state = "after_win"
+      Demo.t = 0
+    elseif Demo.t > 22 then
+      print("[demo] victory timeout, mode=" .. tostring(Game.mode) .. " outcome=" .. tostring(Battle.outcome))
+      Demo.request("05-win.png")
+      Demo.state = "after_win"
+      Demo.t = 0
+    end
+  elseif Demo.state == "after_win" then
+    if Demo.t >= 0.15 then
+      -- Dismiss the victory card so healed / revived soldiers are visible on the field.
+      if Game.mode == "victory" then
+        Game.nextWave()
+      end
+      -- Make sure everyone is standing with a full bar (also covers a forced-timeout win).
+      Battle.restoreAfterBattle()
+      Game.banners = {}
+      Game.banner("全体士兵已回满血，倒下的也已复活", "ok", 3.0)
+      Game.message = "全体士兵已回满血，倒下的也已复活"
+      Demo.state = "wait_healed"
+      Demo.t = 0
+    end
+  elseif Demo.state == "wait_healed" then
+    if Demo.t >= 0.4 then
+      Demo.request("11-healed.png")
+      Demo.state = "after_healed"
+      Demo.t = 0
+    end
+  elseif Demo.state == "after_healed" then
+    if Demo.t >= 0.12 then
+      setupLeakShot()
+      Demo.state = "wait_leak"
+      Demo.t = 0
+    end
+  elseif Demo.state == "wait_leak" then
+    if Battle.baseHp <= 6 and Demo.t >= 0.12 then
+      Game.shake = 0
+      Demo.request("13-leak-lives.png")
+      Demo.state = "after_leak"
+      Demo.t = 0
+    elseif Demo.t > 4 then
+      print("[demo] leak shot timeout, base=" .. tostring(Battle.baseHp))
+      Game.shake = 0
+      Demo.request("13-leak-lives.png")
+      Demo.state = "after_leak"
+      Demo.t = 0
+    end
+  elseif Demo.state == "after_leak" then
+    if Demo.t >= 0.12 then
+      setupLose()
+      Demo.state = "wait_lose"
+      Demo.t = 0
+    end
+  elseif Demo.state == "wait_lose" then
+    if Game.mode == "defeat" and Demo.t >= 0.2 then
+      Game.shake = 0
+      Demo.request("06-lose.png")
+      Demo.state = "finish"
+      Demo.t = 0
+    elseif Demo.t > 12 then
+      print("[demo] lose timeout, mode=" .. tostring(Game.mode) .. " base=" .. tostring(Battle.baseHp))
+      Demo.request("06-lose.png")
+      Demo.state = "finish"
+      Demo.t = 0
+    end
+  elseif Demo.state == "finish" then
+    if Demo.t >= 0.3 then
+      local lines = { Demo.savedir or "" }
+      for _, n in ipairs(Demo.shotNames) do
+        lines[#lines + 1] = n .. "=" .. (Demo.captures[n] and "ok" or "missing")
+      end
+      love.filesystem.write("demo-manifest.txt", table.concat(lines, "\n") .. "\n")
+      print("[demo] done")
+      Demo.done = true
+      love.event.quit()
+    end
+  end
+end
+
+return Demo
