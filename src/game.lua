@@ -201,8 +201,11 @@ function Game.recruit(symbolId, count, opts)
   local added = {}
   for _ = 1, count do
     local u = Units.newRecord(symbolId, {
-      star = opts.star or 1,
+      star = opts.star,
+      level = opts.level,
+      classTier = opts.classTier,
       classId = opts.classId,
+      awakenTier = opts.awakenTier,
       awakened = opts.awakened,
       hp = opts.hp,
     })
@@ -223,8 +226,11 @@ function Game.benchStacks()
       s = {
         key = key,
         symbol = u.symbol,
+        level = u.level or 1,
         star = u.star or 1,
+        classTier = u.classTier or 0,
         classId = u.classId,
+        awakenTier = u.awakenTier or 0,
         awakened = u.awakened and true or false,
         name = Units.displayName(u),
         role = Units.roleText(u),
@@ -274,10 +280,9 @@ function Game.tryMerge(a, b)
     return false, Game.message
   end
   local keep, consumed = Units.pickKeep(a, b, kind)
-  -- If keep is on the bench and consumed is on the field (or vice versa), keep
-  -- the field one so the player does not lose a placed slot unexpectedly
-  -- except when the joker-awaken rule forces the classed unit to remain.
-  if kind ~= "awaken_joker" then
+  -- Keep a unit that is already on the field, except when a joker is being
+  -- fed into another class: the other class must remain.
+  if kind ~= "absorb_joker" then
     if Game.isOnField(a) and not Game.isOnField(b) then
       keep, consumed = a, b
     elseif Game.isOnField(b) and not Game.isOnField(a) then
@@ -290,17 +295,14 @@ function Game.tryMerge(a, b)
   else
     Game.removeFromBench(consumed)
   end
-  -- If keep was not yet on the field and we consumed a field unit under
-  -- awaken_joker (keep is the classed unit, which might be on the field already).
   if Battle.selected == consumed then
     Battle.select(keep)
   end
-  local label
-  if kind == "upgrade" then
-    label = "合成成功：升为 " .. Units.starText(keep.star) .. "「" .. Units.displayName(keep) .. "」"
-  else
-    label = "觉醒成功：「" .. Units.displayName(keep) .. "」"
-  end
+  local label = string.format(
+    "合成成功：「%s」升至 %d 级",
+    Units.displayName(keep),
+    keep.level or 1
+  )
   Game.message = label
   Game.banner(label, "ok", 2.0)
   Audio.play("core")
@@ -319,6 +321,35 @@ function Game.tryClassChange(u)
   Game.banner(Game.message, "core", 2.2)
   Audio.play("place")
   return true, c
+end
+
+function Game.trySecondClass(u)
+  if Game.mode ~= "recruit" or Battle.running then return false, "现在不能转职" end
+  local c, err = Units.secondClass(u)
+  if not c then
+    Game.message = err or "无法二次转职"
+    Audio.play("error")
+    return false
+  end
+  Game.message = "「" .. c.name .. "」已二次转职，技能得到强化"
+  Game.banner(Game.message, "core", 2.2)
+  Audio.play("place")
+  return true, c
+end
+
+function Game.tryAwaken(u)
+  if Game.mode ~= "recruit" or Battle.running then return false, "现在不能觉醒" end
+  local tier, err = Units.awaken(u)
+  if not tier then
+    Game.message = err or "无法觉醒"
+    Audio.play("error")
+    return false
+  end
+  local names = { "觉醒", "二次觉醒", "三次觉醒" }
+  Game.message = "「" .. Units.displayName(u) .. "」完成" .. (names[tier] or "觉醒")
+  Game.banner(Game.message, "core", 2.2)
+  Audio.play("core")
+  return true, tier
 end
 
 function Game.tryUnplace(u)

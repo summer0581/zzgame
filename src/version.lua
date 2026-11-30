@@ -2,7 +2,7 @@
 -- pack.sh copies this string into version.txt next to Slot.exe.
 local Version = {}
 
-Version.string = "0.4.4"
+Version.string = "0.5.0"
 Version.name = "转运试作"
 
 return Version

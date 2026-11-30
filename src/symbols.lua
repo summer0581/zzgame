@@ -12,7 +12,7 @@ Symbols.list = {
   { id = "mage",    name = "法师",   rarity = "medium", rarityName = "中等", payout = 140, weight = 12, color = {0.72, 0.46, 0.96}, role = "范围魔法", hp = 64,  atk = 15, period = 1.30, range = 0,  aoe = 58, melee = false, speed = 74,  hint = "后排施法，命中时溅射周围敌人" },
   { id = "cavalry", name = "骑兵",   rarity = "medium", rarityName = "中等", payout = 140, weight = 11, color = {0.90, 0.34, 0.36}, role = "快速突击", hp = 95,  atk = 20, period = 0.62, range = 64, aoe = 0,  melee = true,  speed = 128, hint = "攻速快，每三次攻击会冲锋暴击" },
   { id = "duelist", name = "决斗者", rarity = "rare",   rarityName = "稀有", payout = 320, weight = 5,  color = {0.96, 0.80, 0.28}, role = "高伤脆皮", hp = 72,  atk = 34, period = 0.72, range = 60, aoe = 0,  melee = true,  speed = 102, hint = "伤害很高，但比较怕挨打" },
-  { id = "joker",   name = "小丑",   rarity = "wild",   rarityName = "百搭", payout = 800, weight = 4,  color = {0.95, 0.32, 0.68}, role = "光环支援", hp = 80,  atk = 9,  period = 1.00, range = 0,  aoe = 0,  melee = false, speed = 84,  hint = "为附近友军提升 25% 攻击；也可与转职后的 3 星合成觉醒" },
+  { id = "joker",   name = "小丑",   rarity = "wild",   rarityName = "百搭", payout = 800, weight = 4,  color = {0.95, 0.32, 0.68}, role = "光环支援", hp = 80,  atk = 9,  period = 1.00, range = 0,  aoe = 0,  melee = false, speed = 84,  hint = "为附近友军提升 25% 攻击；合成进其他兵种时，会把自身等级注入对方" },
 }
 
 Symbols.byId = {}
@@ -298,13 +298,26 @@ function Symbols.drawMini(id, x, y, size)
   Symbols.drawTile(id, x, y, size, {flat = true, noLabel = true, rim = 1.5})
 end
 
--- Star / awaken multipliers (applied to base hp and atk).
-Symbols.starMul = {
-  [1] = { hp = 1.00, atk = 1.00, scale = 1.00 },
-  [2] = { hp = 1.80, atk = 1.70, scale = 1.12 },
-  [3] = { hp = 2.80, atk = 2.50, scale = 1.24 },
+-- Level is the power axis. Stars are only a display band derived from level
+-- (1–5 one star, 6–13 two stars, 14+ three stars). These gates are the
+-- thresholds Remi asked for. The public Slotbound 100 third-awaken figure
+-- is not used.
+Symbols.growth = {
+  perLevel = 0.08,
+  scalePerLevel = 0.012,
+  scaleCap = 0.28,
 }
-Symbols.awakenMul = { hp = 1.50, atk = 1.45, scale = 1.10 }
+Symbols.classTier2 = { hpMul = 1.18, atkMul = 1.12, scale = 1.06 }
+Symbols.awakenTiers = {
+  [1] = { hp = 1.22, atk = 1.18, scale = 1.06 },
+  [2] = { hp = 1.40, atk = 1.32, scale = 1.10 },
+  [3] = { hp = 1.62, atk = 1.48, scale = 1.14 },
+}
+Symbols.gates = {
+  class1 = 6,
+  class2 = 14,
+  awaken = { 30, 60, 90 },
+}
 
 -- One class-change path per unit type. Combat role actually changes, not just the label.
 Symbols.classes = {
@@ -314,42 +327,49 @@ Symbols.classes = {
     hint = "转职后嘲讽附近敌人，并周期性震地溅射",
     hpMul = 1.30, atkMul = 0.95, speedMul = 0.92,
     tauntRadius = 110, slamEvery = 4, aoe = 52,
+    tier2 = { hint = "二次转职：嘲讽范围扩大，震地更密", tauntRadius = 150, slamEvery = 3, aoe = 68 },
   },
   breaker = {
     id = "breaker", symbol = "spear", name = "破阵枪兵",
     sprite = "spear_c", role = "破甲突击",
     hint = "转职后对高生命敌人额外伤害，攻击距离略长",
     hpMul = 1.10, atkMul = 1.12, rangeAdd = 14, pierceMul = 1.45,
+    tier2 = { hint = "二次转职：破甲更强，攻击距离再拉长", rangeAdd = 26, pierceMul = 1.75 },
   },
   volley = {
     id = "volley", symbol = "bow", name = "连珠射手",
     sprite = "bow_c", role = "连射后排",
     hint = "转职后会向第二个目标再射一箭",
     hpMul = 1.05, atkMul = 1.05, multiShot = 2,
+    tier2 = { hint = "二次转职：连射保留，攻击间隔更短", multiShot = 2, periodMul = 0.82 },
   },
   frost = {
     id = "frost", symbol = "mage", name = "冰霜术士",
     sprite = "mage_c", role = "冰霜范围",
     hint = "转职后溅射范围更大，并减速被命中的敌人",
     hpMul = 1.05, atkMul = 1.05, aoe = 96, slowMul = 0.55, slowTime = 1.6,
+    tier2 = { hint = "二次转职：溅射更大，减速更久", aoe = 120, slowMul = 0.40, slowTime = 2.2 },
   },
   vanguard = {
     id = "vanguard", symbol = "cavalry", name = "开路先锋",
     sprite = "cavalry_c", role = "冲阵骑兵",
     hint = "转职后每两次攻击就会冲锋，并短距前冲",
     hpMul = 1.15, atkMul = 1.08, speedMul = 1.08, chargeEvery = 2,
+    tier2 = { hint = "二次转职：冲锋更频繁，移速更快", speedMul = 1.18, chargeEvery = 2 },
   },
   saint = {
     id = "saint", symbol = "duelist", name = "剑圣",
     sprite = "duelist_c", role = "吸血刺客",
     hint = "转职后攻击会吸取生命",
     hpMul = 1.12, atkMul = 1.10, lifesteal = 0.30,
+    tier2 = { hint = "二次转职：吸血比例提高", lifesteal = 0.45 },
   },
   fate = {
     id = "fate", symbol = "joker", name = "命运愚者",
     sprite = "joker_c", role = "范围光环",
     hint = "转职后光环范围更大、加成更高",
     hpMul = 1.10, atkMul = 1.10, auraRadius = 180, auraMul = 0.40,
+    tier2 = { hint = "二次转职：光环范围和攻击加成再提高", auraRadius = 220, auraMul = 0.55 },
   },
 }
 

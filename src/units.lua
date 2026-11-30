@@ -29,10 +29,15 @@ end
 
 function Units.displayName(u)
   local name = Units.baseName(u)
-  if u.awakened then
-    return "觉醒·" .. name
-  end
+  local tier = u.awakenTier or 0
+  if tier >= 3 then return "三觉·" .. name end
+  if tier == 2 then return "二觉·" .. name end
+  if tier >= 1 then return "觉醒·" .. name end
   return name
+end
+
+function Units.levelLabel(u)
+  return tostring((u and u.level) or 1) .. " 级"
 end
 
 function Units.starText(star)
@@ -51,21 +56,47 @@ function Units.roleText(u)
 end
 
 function Units.stackKey(u)
-  return string.format("%s|%d|%s|%s",
+  return string.format("%s|%d|%d|%s|%d",
     u.symbol or "?",
-    u.star or 1,
+    u.level or 1,
+    u.classTier or 0,
     u.classId or "-",
-    u.awakened and "a" or "n")
+    u.awakenTier or 0)
 end
 
-function Units.computeStats(symbol, star, classId, awakened)
-  local def = Symbols.byId[symbol]
+function Units.syncDerived(u)
+  if not u then return u end
+  local level = u.level or 1
+  local gates = Symbols.gates
+  if level >= gates.class2 then
+    u.star = 3
+  elseif level >= gates.class1 then
+    u.star = 2
+  else
+    u.star = 1
+  end
+  u.awakened = (u.awakenTier or 0) >= 1
+  return u
+end
+
+local function classValue(c, tier, key)
+  if c and tier >= 2 and c.tier2 and c.tier2[key] ~= nil then
+    return c.tier2[key]
+  end
+  return c and c[key] or nil
+end
+
+function Units.computeStats(u)
+  local symbol = u and u.symbol
+  local def = symbol and Symbols.byId[symbol]
   if not def then
     return { hp = 1, atk = 1, period = 1, range = 40, aoe = 0, melee = true, speed = 80, scale = 1, auraRadius = 0, auraMul = 0 }
   end
-  local sm = Symbols.starMul[star or 1] or Symbols.starMul[1]
-  local hp = def.hp * sm.hp
-  local atk = def.atk * sm.atk
+  local level = math.max(1, u.level or 1)
+  local growth = Symbols.growth
+  local g = 1 + (level - 1) * growth.perLevel
+  local hp = def.hp * g
+  local atk = def.atk * g
   local period = def.period
   local melee = def.melee and true or false
   local range
@@ -75,7 +106,7 @@ function Units.computeStats(symbol, star, classId, awakened)
     range = T.rangedRange
   end
   local aoe = def.aoe or 0
-  local scale = sm.scale
+  local scale = 1 + math.min(growth.scaleCap, (level - 1) * growth.scalePerLevel)
   local speed = def.speed or 80
   local auraRadius, auraMul = 0, 0
   if symbol == "joker" then
@@ -84,36 +115,63 @@ function Units.computeStats(symbol, star, classId, awakened)
   local tauntRadius, slamEvery, multiShot, pierceMul = 0, 0, 1, 1
   local slowMul, slowTime, chargeEvery, lifesteal = 1, 0, (symbol == "cavalry" and 3) or 0, 0
 
-  local c = classId and Symbols.classes[classId]
+  local classTier = u.classTier or 0
+  local c = u.classId and Symbols.classes[u.classId]
   if c then
     hp = hp * (c.hpMul or 1)
     atk = atk * (c.atkMul or 1)
-    if c.periodMul then period = period * c.periodMul end
-    if c.rangeAdd then range = range + c.rangeAdd end
-    if c.aoe then aoe = c.aoe end
-    if c.speedMul then speed = speed * c.speedMul end
-    if c.auraRadius then auraRadius = c.auraRadius end
-    if c.auraMul then auraMul = c.auraMul end
-    if c.tauntRadius then tauntRadius = c.tauntRadius end
-    if c.slamEvery then slamEvery = c.slamEvery end
-    if c.multiShot then multiShot = c.multiShot end
-    if c.pierceMul then pierceMul = c.pierceMul end
-    if c.slowMul then slowMul = c.slowMul end
-    if c.slowTime then slowTime = c.slowTime end
-    if c.chargeEvery then chargeEvery = c.chargeEvery end
-    if c.lifesteal then lifesteal = c.lifesteal end
+    local periodMul = classValue(c, classTier, "periodMul")
+    if periodMul then period = def.period * periodMul end
+    local rangeAdd = classValue(c, classTier, "rangeAdd")
+    if rangeAdd then range = range + rangeAdd end
+    local classAoe = classValue(c, classTier, "aoe")
+    if classAoe then aoe = classAoe end
+    local speedMul = classValue(c, classTier, "speedMul")
+    if speedMul then speed = (def.speed or 80) * speedMul end
+    local ar = classValue(c, classTier, "auraRadius")
+    if ar then auraRadius = ar end
+    local amul = classValue(c, classTier, "auraMul")
+    if amul then auraMul = amul end
+    local taunt = classValue(c, classTier, "tauntRadius")
+    if taunt then tauntRadius = taunt end
+    local slam = classValue(c, classTier, "slamEvery")
+    if slam then slamEvery = slam end
+    local shots = classValue(c, classTier, "multiShot")
+    if shots then multiShot = shots end
+    local pierce = classValue(c, classTier, "pierceMul")
+    if pierce then pierceMul = pierce end
+    local slow = classValue(c, classTier, "slowMul")
+    if slow then slowMul = slow end
+    local slowT = classValue(c, classTier, "slowTime")
+    if slowT then slowTime = slowT end
+    local charge = classValue(c, classTier, "chargeEvery")
+    if charge then chargeEvery = charge end
+    local steal = classValue(c, classTier, "lifesteal")
+    if steal then lifesteal = steal end
+    if classTier >= 2 then
+      local extra = Symbols.classTier2
+      hp = hp * (extra.hpMul or 1)
+      atk = atk * (extra.atkMul or 1)
+      scale = scale * (extra.scale or 1)
+    end
   end
 
-  if awakened then
-    local am = Symbols.awakenMul
+  local awakenTier = u.awakenTier or 0
+  local am = Symbols.awakenTiers[awakenTier]
+  if am then
     hp = hp * am.hp
     atk = atk * am.atk
     scale = scale * am.scale
     if auraRadius > 0 then
-      auraRadius = auraRadius + 40
-      auraMul = auraMul + 0.10
+      auraRadius = auraRadius + 16 * awakenTier
+      auraMul = auraMul + 0.05 * awakenTier
     end
-    speed = speed * 1.06
+    if tauntRadius > 0 then tauntRadius = tauntRadius + 12 * awakenTier end
+    if slamEvery > 2 and awakenTier >= 2 then slamEvery = slamEvery - 1 end
+    if pierceMul > 1 then pierceMul = pierceMul + 0.08 * awakenTier end
+    if lifesteal > 0 then lifesteal = math.min(0.75, lifesteal + 0.04 * awakenTier) end
+    if slowTime > 0 then slowTime = slowTime + 0.25 * awakenTier end
+    speed = speed * (1 + 0.03 * awakenTier)
   end
 
   return {
@@ -141,7 +199,8 @@ end
 
 function Units.applyStats(u, opts)
   opts = opts or {}
-  local s = Units.computeStats(u.symbol, u.star or 1, u.classId, u.awakened)
+  Units.syncDerived(u)
+  local s = Units.computeStats(u)
   local ratio = 1
   if opts.keepRatio and u.maxHp and u.maxHp > 0 and u.hp then
     ratio = u.hp / u.maxHp
@@ -177,13 +236,35 @@ function Units.applyStats(u, opts)
   return u
 end
 
+function Units.levelFromLegacyStar(star)
+  star = star or 1
+  if star >= 3 then return Symbols.gates.class2 end
+  if star >= 2 then return Symbols.gates.class1 end
+  return 1
+end
+
 function Units.newRecord(symbol, opts)
   opts = opts or {}
+  local level = opts.level or Units.levelFromLegacyStar(opts.star)
+  local classTier = opts.classTier
+  if classTier == nil then
+    classTier = opts.classId and 1 or 0
+  end
+  local awakenTier = opts.awakenTier
+  if awakenTier == nil then
+    awakenTier = opts.awakened and 1 or 0
+  end
+  local classId = opts.classId
+  if (classTier or 0) >= 1 and not classId then
+    local c = Symbols.classBySymbol[symbol]
+    if c then classId = c.id end
+  end
   local u = {
     symbol = symbol,
-    star = opts.star or 1,
-    classId = opts.classId,
-    awakened = opts.awakened and true or false,
+    level = level,
+    classTier = classTier or 0,
+    classId = classId,
+    awakenTier = awakenTier or 0,
   }
   Units.applyStats(u, { fill = true })
   if opts.hp then
@@ -194,91 +275,103 @@ end
 
 function Units.copyRecord(u)
   return Units.newRecord(u.symbol, {
-    star = u.star,
+    level = u.level,
+    classTier = u.classTier,
     classId = u.classId,
-    awakened = u.awakened,
+    awakenTier = u.awakenTier,
     hp = u.hp,
   })
-end
-
-function Units.identical(a, b)
-  if not a or not b then return false end
-  return a.symbol == b.symbol
-    and (a.star or 1) == (b.star or 1)
-    and (a.classId or false) == (b.classId or false)
-    and (not a.awakened)
-    and (not b.awakened)
 end
 
 function Units.canMerge(a, b)
   if not a or not b or a == b then
     return false, "无法合成"
   end
-  if a.awakened or b.awakened then
-    return false, "已觉醒的单位不能再合成"
+  if a.symbol == b.symbol then
+    return true, "absorb"
   end
-  local function isJoker(u)
-    return u.symbol == "joker"
+  if a.symbol == "joker" or b.symbol == "joker" then
+    return true, "absorb_joker"
   end
-  local function classed3(u)
-    return (u.star or 1) == 3 and u.classId
-  end
-  -- 3-star class-changed unit + a joker → awaken the class-changed unit.
-  if (isJoker(a) and classed3(b)) or (isJoker(b) and classed3(a)) then
-    -- If they are also identical 3-star jokers, the pair rule also applies;
-    -- either way the result is an awakened joker / fate-fool.
-    return true, "awaken_joker"
-  end
-  if Units.identical(a, b) then
-    if (a.star or 1) < 3 then
-      return true, "upgrade"
-    end
-    return true, "awaken_pair"
-  end
-  return false, "需要两名相同星级的相同单位，或把小丑与转职后的 3 星合成"
+  return false, "需要两名相同兵种，或用小丑把等级注入其他兵种"
 end
 
 function Units.pickKeep(a, b, kind)
-  if kind == "awaken_joker" then
-    -- Prefer the 3-star class-changed non-joker; otherwise the 3-star classed one.
-    if (a.star or 1) == 3 and a.classId and a.symbol ~= "joker" then return a, b end
-    if (b.star or 1) == 3 and b.classId and b.symbol ~= "joker" then return b, a end
-    if (a.star or 1) == 3 and a.classId then return a, b end
-    if (b.star or 1) == 3 and b.classId then return b, a end
-    return b, a
+  if kind == "absorb_joker" then
+    if a.symbol == "joker" and b.symbol ~= "joker" then return b, a end
+    if b.symbol == "joker" and a.symbol ~= "joker" then return a, b end
   end
   -- Click-source then click-target: the target (b) remains.
   return b, a
 end
 
-function Units.mergeInto(keep, _consumed, kind)
-  if kind == "upgrade" then
-    keep.star = (keep.star or 1) + 1
-    Units.applyStats(keep, { fill = true })
-  elseif kind == "awaken_pair" or kind == "awaken_joker" then
-    keep.awakened = true
-    -- If a 3-star unclassed pair awakens, they stay unclassed (can still class-change later).
-    Units.applyStats(keep, { fill = true })
-  end
+function Units.mergeInto(keep, consumed, _kind)
+  local add = math.max(1, (consumed and consumed.level) or 1)
+  keep.level = (keep.level or 1) + add
+  Units.applyStats(keep, { fill = true })
   keep.name = Units.displayName(keep)
   keep.sprite = Units.spriteOf(keep)
   return keep
 end
 
 function Units.canClassChange(u)
-  return u and (u.star or 1) >= 3 and not u.classId and Symbols.classBySymbol[u.symbol] ~= nil
+  return u
+    and (u.level or 1) >= Symbols.gates.class1
+    and (u.classTier or 0) < 1
+    and Symbols.classBySymbol[u.symbol] ~= nil
+end
+
+function Units.canSecondClass(u)
+  return u and (u.level or 1) >= Symbols.gates.class2 and (u.classTier or 0) == 1 and u.classId ~= nil
+end
+
+function Units.nextAwakenLevel(u)
+  local tier = (u and u.awakenTier) or 0
+  return Symbols.gates.awaken[tier + 1]
+end
+
+function Units.canAwaken(u)
+  local need = Units.nextAwakenLevel(u)
+  return need ~= nil and u and (u.level or 1) >= need
 end
 
 function Units.classChange(u)
-  local c = Symbols.classBySymbol[u.symbol]
+  local c = u and Symbols.classBySymbol[u.symbol]
   if not c then return nil, "该单位无法转职" end
   if not Units.canClassChange(u) then
-    if u.classId then return nil, "已经转职" end
-    return nil, "需要 3 星才能转职"
+    if (u.classTier or 0) >= 1 then return nil, "已经转职" end
+    return nil, "需要 " .. Symbols.gates.class1 .. " 级才能转职"
   end
   u.classId = c.id
+  u.classTier = 1
   Units.applyStats(u, { fill = true })
   return c
+end
+
+function Units.secondClass(u)
+  if not u then return nil, "无法转职" end
+  local c = u.classId and Symbols.classes[u.classId]
+  if not c then return nil, "需要先完成第一次转职" end
+  if not Units.canSecondClass(u) then
+    if (u.classTier or 0) >= 2 then return nil, "已经二次转职" end
+    if (u.classTier or 0) < 1 then return nil, "需要先完成第一次转职" end
+    return nil, "需要 " .. Symbols.gates.class2 .. " 级才能二次转职"
+  end
+  u.classTier = 2
+  Units.applyStats(u, { fill = true })
+  return c
+end
+
+function Units.awaken(u)
+  if not u then return nil, "无法觉醒" end
+  local need = Units.nextAwakenLevel(u)
+  if not need then return nil, "已经完成三次觉醒" end
+  if (u.level or 1) < need then
+    return nil, "需要 " .. need .. " 级才能觉醒"
+  end
+  u.awakenTier = (u.awakenTier or 0) + 1
+  Units.applyStats(u, { fill = true })
+  return u.awakenTier
 end
 
 function Units.isMelee(u)
@@ -303,32 +396,40 @@ function Units.skillLines(u)
   if def and def.hint then
     lines[#lines + 1] = def.hint
   end
-  local star = u.star or 1
-  if star == 2 then
-    lines[#lines + 1] = "2 星：生命和攻击提升，体型更大"
-  elseif star >= 3 then
-    lines[#lines + 1] = "3 星：生命和攻击再次提升，体型更大"
-  end
-  if u.classId and Symbols.classes[u.classId] then
-    local c = Symbols.classes[u.classId]
+  lines[#lines + 1] = string.format(
+    "%d 级：每升 1 级，生命和攻击提高。合成会把被吃掉单位的等级加进来。",
+    u.level or 1
+  )
+  local gates = Symbols.gates
+  local c = (u.classId and Symbols.classes[u.classId]) or Units.classForSymbol(u.symbol)
+  if (u.classTier or 0) >= 2 and c then
+    local hint = (c.tier2 and c.tier2.hint) or c.hint or c.role or ""
+    lines[#lines + 1] = "二次转职「" .. c.name .. "」：" .. hint
+  elseif (u.classTier or 0) >= 1 and c then
     lines[#lines + 1] = "转职「" .. c.name .. "」：" .. (c.hint or c.role or "")
-  elseif Units.canClassChange(u) then
-    local c = Units.classForSymbol(u.symbol)
-    if c then
-      lines[#lines + 1] = "可转职为「" .. c.name .. "」"
+    if (u.level or 1) >= gates.class2 then
+      lines[#lines + 1] = "已到 " .. gates.class2 .. " 级，可以二次转职，强化当前技能"
+    else
+      lines[#lines + 1] = gates.class2 .. " 级可二次转职，强化当前技能"
     end
-  elseif (u.star or 1) < 3 then
-    local c = Units.classForSymbol(u.symbol)
-    if c then
-      lines[#lines + 1] = "升到 3 星后可转职为「" .. c.name .. "」"
-    end
+  elseif Units.canClassChange(u) and c then
+    lines[#lines + 1] = "已到 " .. gates.class1 .. " 级，可转职为「" .. c.name .. "」"
+  elseif c and (u.level or 1) < gates.class1 then
+    lines[#lines + 1] = gates.class1 .. " 级可转职为「" .. c.name .. "」"
   end
-  if u.awakened then
-    lines[#lines + 1] = "觉醒：生命和攻击大幅提升，带有金色光环，体型更大"
-  elseif u.classId then
-    lines[#lines + 1] = "与小丑合成，或与另一名相同的 3 星合成，即可觉醒"
-  elseif (u.star or 1) == 3 then
-    lines[#lines + 1] = "两名相同 3 星合成可觉醒；转职后再与小丑合成也可觉醒"
+  local awakenTier = u.awakenTier or 0
+  if awakenTier >= 3 then
+    lines[#lines + 1] = "三次觉醒：生命、攻击和技能都已到当前上限，带有金色光环"
+  elseif awakenTier >= 1 then
+    lines[#lines + 1] = "觉醒 " .. awakenTier .. " 次：生命、攻击和技能已强化，带有金色光环"
+  end
+  local nextAwaken = Units.nextAwakenLevel(u)
+  if nextAwaken then
+    if (u.level or 1) >= nextAwaken then
+      lines[#lines + 1] = "已到 " .. nextAwaken .. " 级，可以觉醒"
+    else
+      lines[#lines + 1] = nextAwaken .. " 级可进行下一次觉醒（30 / 60 / 90）"
+    end
   end
   if (u.auraRadius or 0) > 0 then
     lines[#lines + 1] = string.format(
@@ -385,15 +486,18 @@ function Units.codexEntries()
       sprite = def.id,
       classSprite = c and c.sprite or def.id,
     }
-    e.star1 = "1 星：基础形态。 " .. (def.hint or def.role)
-    e.star2 = "2 星：生命和攻击提升，体型更大。"
-    e.star3 = "3 星：生命和攻击再次提升，体型更大。到达 3 星后可以转职。"
+    e.star1 = "吸收相同单位或小丑来升级。" .. (def.hint or def.role)
+    e.star2 = Symbols.gates.class1 .. " 级：第一次转职。"
+    e.star3 = Symbols.gates.class2 .. " 级：第二次转职，强化当前技能。"
     if c then
-      e.classPath = "转职为「" .. c.name .. "」：" .. (c.hint or c.role)
+      local second = (c.tier2 and c.tier2.hint) or "强化当前技能"
+      e.classPath = Symbols.gates.class1 .. " 级转职「" .. c.name .. "」：" .. (c.hint or c.role)
+        .. "  " .. Symbols.gates.class2 .. " 级" .. second
     else
       e.classPath = "该兵种没有转职。"
     end
-    e.awakenPath = "觉醒：把转职后的 3 星与小丑合成，或把两名相同的 3 星合成。觉醒后生命和攻击大幅提升，带有金色光环，体型更大。"
+    e.awakenPath = "觉醒门槛 " .. table.concat(Symbols.gates.awaken, " / ")
+      .. " 级。每次觉醒强化生命、攻击和技能，并带有金色光环。合成本身不会直接觉醒。"
     entries[#entries + 1] = e
   end
   return entries

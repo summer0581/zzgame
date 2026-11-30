@@ -461,8 +461,14 @@ function Sprites.drawPad(x, y, w, h, hovered, occupied, selected)
   end
 end
 
-function Sprites.drawStars(x, y, star, awakened)
+function Sprites.drawStars(x, y, star, awakened, level)
   star = star or 1
+  local tier = 0
+  if type(awakened) == "number" then
+    tier = awakened
+  elseif awakened then
+    tier = 1
+  end
   local n = math.max(1, math.min(3, star))
   local gap = 8
   local total = (n - 1) * gap
@@ -470,7 +476,7 @@ function Sprites.drawStars(x, y, star, awakened)
   for i = 1, n do
     local sx = x0 + (i - 1) * gap
     local sy = y
-    if awakened then
+    if tier >= 1 then
       love.graphics.setColor(1.0, 0.86, 0.25, 1)
     else
       love.graphics.setColor(1.0, 0.82, 0.28, 1)
@@ -480,10 +486,20 @@ function Sprites.drawStars(x, y, star, awakened)
     love.graphics.setColor(1, 1, 0.85, 0.95)
     love.graphics.polygon("fill", sx, sy - 2.2, sx + 1.2, sy, sx, sy + 2.2, sx - 1.2, sy)
   end
-  if awakened then
+  if tier >= 1 then
     love.graphics.setColor(1.0, 0.92, 0.45, 0.95)
-    love.graphics.circle("line", x, y, 8)
+    love.graphics.circle("line", x, y, 7 + tier)
   end
+  local prevFont = love.graphics.getFont()
+  if level and level > 0 then
+    local Fonts = require "src.fonts"
+    if Fonts.tiny then
+      love.graphics.setFont(Fonts.tiny)
+      love.graphics.setColor(1, 0.93, 0.62, 1)
+      love.graphics.print(tostring(level), x0 + total + 8, y - 7)
+    end
+  end
+  if prevFont then love.graphics.setFont(prevFont) end
 end
 
 function Sprites.drawPortraitUnit(u, x, y, size)

@@ -153,7 +153,7 @@ local function seedUpgradedShowcase()
   Game.cores = { goldtooth = true, clock = true }
   Game.mode = "recruit"
   Game.phase = "idle"
-  Game.message = "相同星级可合成升级，3 星可转职，转职后与小丑可觉醒"
+  Game.message = "相同兵种可合成升级，6 级转职，14 级二次转职，30 / 60 / 90 级觉醒"
   Battle.resetRun()
   Battle.prepare(3)
   -- Field: a 2-star spear, a 3-star classed shield, an awakened bow, a 1-star mage
@@ -390,65 +390,123 @@ end
 
 local function runSelftest()
   Demo.state = "selftest-running"
-  -- 1) Merge 1→2→3
+  -- 1) Absorb copies into levels. Six level-1 shields become one level-6 shield.
   Game.reset()
   Game.bench = {}
-  Game.recruit("shield", 4)
-  local a, b = Game.bench[1], Game.bench[2]
-  local good = Game.tryMerge(a, b)
-  if not good or (a.star ~= 2 and b.star ~= 2) then
-    fail("1-star merge did not produce a 2-star")
-  else
-    ok("1+1 → 2 star")
-  end
-  -- find two 2-star? we only have one 2-star and two 1-star left. Merge the remaining 1s then the 2s.
-  Game.recruit("shield", 2) -- now: 2★, 1, 1, 1, 1 → merge two 1s
-  local ones = {}
-  for _, u in ipairs(Game.bench) do if u.symbol == "shield" and u.star == 1 then ones[#ones+1] = u end end
-  Game.tryMerge(ones[1], ones[2])
-  local twos = {}
-  for _, u in ipairs(Game.bench) do if u.symbol == "shield" and u.star == 2 then twos[#twos+1] = u end end
-  if #twos < 2 then
-    fail("expected two 2-star shields, got " .. #twos)
-  else
-    Game.tryMerge(twos[1], twos[2])
-    local threes = 0
-    local three
-    for _, u in ipairs(Game.bench) do
-      if u.symbol == "shield" and u.star == 3 then threes = threes + 1; three = u end
+  local added = Game.recruit("shield", 6)
+  local keep = added[1]
+  for i = 2, #added do
+    local good = Game.tryMerge(added[i], keep)
+    if not good then
+      fail("absorb failed at step " .. i)
+      break
     end
-    if threes < 1 then fail("2+2 did not produce a 3-star") else ok("2+2 → 3 star") end
-    -- 2) Class-change
-    if three then
-      local c = Game.tryClassChange(three)
-      if not c or three.classId ~= "bastion" then
-        fail("class-change failed")
-      else
-        ok("3-star shield → 壁垒卫士")
-      end
-      -- 3) Awaken with a joker
-      Game.recruit("joker", 1)
-      local j
-      for _, u in ipairs(Game.bench) do if u.symbol == "joker" then j = u break end end
-      Game.tryMerge(three, j)
-      if not three.awakened then
-        fail("joker awaken failed")
-      else
-        ok("3-star classed + joker → 觉醒")
-      end
+  end
+  if keep.level ~= 6 then
+    fail("six level-1 shields should become level 6, got " .. tostring(keep.level))
+  else
+    ok("6×1 级 → 6 级")
+  end
+  if keep.level == 6 then
+    local early = Game.recruit("spear", 1, { level = 5 })[1]
+    local denied = Game.tryClassChange(early)
+    if denied then
+      fail("level 5 should not class-change")
+    else
+      ok("5 级不能转职")
+    end
+    local c = Game.tryClassChange(keep)
+    if not c or keep.classId ~= "bastion" or keep.classTier ~= 1 then
+      fail("class-change at level 6 failed")
+    else
+      ok("6 级盾 → 壁垒卫士")
+    end
+    if Game.trySecondClass(keep) then
+      fail("level 6 should not second-class")
+    else
+      ok("6 级不能二次转职")
+    end
+    local more = Game.recruit("shield", 8)
+    for _, u in ipairs(more) do
+      Game.tryMerge(u, keep)
+    end
+    if keep.level ~= 14 then
+      fail("level 6 plus eight level-1 should be 14, got " .. tostring(keep.level))
+    else
+      ok("6 级 + 8×1 级 → 14 级")
+    end
+    local c2 = Game.trySecondClass(keep)
+    if not c2 or keep.classTier ~= 2 or (keep.tauntRadius or 0) < 150 then
+      fail("second class failed, tier=" .. tostring(keep.classTier) .. " taunt=" .. tostring(keep.tauntRadius))
+    else
+      ok("14 级二次转职，嘲讽范围扩大")
+    end
+    keep.level = 30
+    Units.applyStats(keep, { fill = true })
+    if not Game.tryAwaken(keep) or keep.awakenTier ~= 1 then
+      fail("awaken at 30 failed")
+    else
+      ok("30 级第一次觉醒")
+    end
+    if Game.tryAwaken(keep) then
+      fail("31-59 should not awaken again")
+    end
+    keep.level = 60
+    Units.applyStats(keep, { fill = true })
+    if not Game.tryAwaken(keep) or keep.awakenTier ~= 2 then
+      fail("awaken at 60 failed")
+    else
+      ok("60 级第二次觉醒")
+    end
+    keep.level = 90
+    Units.applyStats(keep, { fill = true })
+    if not Game.tryAwaken(keep) or keep.awakenTier ~= 3 then
+      fail("awaken at 90 failed")
+    else
+      ok("90 级第三次觉醒")
+    end
+    if Game.tryAwaken(keep) then
+      fail("fourth awaken should be refused")
+    else
+      ok("三次觉醒后不再觉醒")
     end
   end
 
-  -- 4) Two identical 3-star bows awaken
+  -- Joker injects its level into another class and is consumed.
+  Game.bench = {}
+  local shield = Game.recruit("shield", 1)[1]
+  local joker = Game.recruit("joker", 1)[1]
+  Game.tryMerge(joker, shield)
+  if shield.level ~= 2 or shield.symbol ~= "shield" then
+    fail("joker should feed a shield to level 2, got " .. tostring(shield.symbol) .. " lv" .. tostring(shield.level))
+  else
+    local jokers = 0
+    for _, u in ipairs(Game.bench) do if u.symbol == "joker" then jokers = jokers + 1 end end
+    if jokers ~= 0 then
+      fail("joker should be consumed")
+    else
+      ok("小丑注入等级，留下盾")
+    end
+  end
+  local spear = Game.recruit("spear", 1)[1]
+  local mixed = Game.tryMerge(shield, spear)
+  if mixed then
+    fail("different classes should not merge")
+  else
+    ok("不同兵种不能合成")
+  end
+
+  -- High-level copies add levels; they do not awaken by merging.
   Game.bench = {}
   Game.recruit("bow", 1, { star = 3 })
   Game.recruit("bow", 1, { star = 3 })
   Game.tryMerge(Game.bench[1], Game.bench[2])
   local aw = Game.bench[1]
-  if not aw or not aw.awakened then
-    fail("identical 3-star pair did not awaken")
+  if not aw or aw.level ~= 28 or (aw.awakenTier or 0) ~= 0 then
+    fail("two level-14 bows should become level 28 without awakening, got lv "
+      .. tostring(aw and aw.level) .. " awaken " .. tostring(aw and aw.awakenTier))
   else
-    ok("two 3-star bows → 觉醒")
+    ok("两名 14 级弓合成升到 28 级，不会直接觉醒")
   end
 
   -- 5) Combat: free movement, front/back, range limit, win
@@ -581,8 +639,8 @@ local function runSelftest()
     local u = recs[1]
     local lines = Units.skillLines(u)
     local blob = table.concat(lines, " ")
-    if not blob:find("壁垒卫士", 1, true) then
-      fail("stat skills missing 壁垒卫士, got: " .. blob)
+    if not (blob:find("壁垒卫士", 1, true) and blob:find("14", 1, true)) then
+      fail("stat skills missing class or second-class gate, got: " .. blob)
     else
       ok("stat panel lists 壁垒卫士 skills")
     end
@@ -594,7 +652,7 @@ local function runSelftest()
       for _, e in ipairs(entries) do names[e.name] = e end
       if not (names["盾"] and names["骑兵"] and names["小丑"] and names["盾"].className == "壁垒卫士") then
         fail("图鉴 missing expected types or class names")
-      elseif not (names["骑兵"].className == "开路先锋" and (names["骑兵"].awakenPath or ""):find("觉醒", 1, true)) then
+      elseif not (names["骑兵"].className == "开路先锋" and (names["骑兵"].awakenPath or ""):find("30", 1, true) and (names["骑兵"].awakenPath or ""):find("90", 1, true)) then
         fail("图鉴 cavalry path incomplete")
       else
         ok("图鉴 lists all 7 types with class-change and awaken paths")
@@ -602,10 +660,10 @@ local function runSelftest()
     end
   end
 
-  if Version.string ~= "0.4.4" then
-    fail("version should be 0.4.4, got " .. tostring(Version.string))
+  if Version.string ~= "0.5.0" then
+    fail("version should be 0.5.0, got " .. tostring(Version.string))
   else
-    ok("version string is 0.4.4")
+    ok("version string is 0.5.0")
   end
 
   -- 5c) Base lives, leak damage, and leak-line geometry

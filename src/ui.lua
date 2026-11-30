@@ -96,6 +96,13 @@ local function layoutActions()
     local name = c and c.name or "转职"
     local label = "转职为 " .. name
     add("class", label, 22 + Fonts.smallB:getWidth(label), "ok")
+  elseif Units.canSecondClass(sel) then
+    local label = "二次转职"
+    add("second", label, 22 + Fonts.smallB:getWidth(label), "ok")
+  elseif Units.canAwaken(sel) then
+    local names = { "觉醒", "二次觉醒", "三次觉醒" }
+    local label = names[(sel.awakenTier or 0) + 1] or "觉醒"
+    add("awaken", label, 22 + Fonts.smallB:getWidth(label), "ok")
   end
 end
 
@@ -388,7 +395,7 @@ function UI.drawRoles()
   y = y + 4
   love.graphics.setFont(Fonts.tiny)
   love.graphics.setColor(T.dim)
-  love.graphics.printf("点单位可查看属性并上场。相同星级可合成；3 星可转职；转职后与小丑或两名相同 3 星可觉醒。战斗结束后全体回满血，倒下的也会复活。点「图鉴」看进化路线。", x, y, w, "left")
+  love.graphics.printf("点单位可查看属性并上场。相同兵种可合成升级，小丑也能把等级注入其他兵种。6 级转职，14 级二次转职，30 / 60 / 90 级觉醒。战斗结束后全体回满血，倒下的也会复活。", x, y, w, "left")
 end
 
 function UI.drawButtons()
@@ -433,13 +440,17 @@ function UI.drawBench()
   local extra
   local sel = Battle.selected
   if sel then
-    extra = "已选中「" .. Units.displayName(sel) .. "」 " .. Units.starText(sel.star)
+    extra = "已选中「" .. Units.displayName(sel) .. "」 " .. Units.levelLabel(sel)
     if Units.canClassChange(sel) then
       extra = extra .. "，可转职"
+    elseif Units.canSecondClass(sel) then
+      extra = extra .. "，可二次转职"
+    elseif Units.canAwaken(sel) then
+      extra = extra .. "，可觉醒"
     end
-    extra = extra .. "。再点相同单位可合成，点布置区空地可上场。"
+    extra = extra .. "。再点相同兵种或小丑可合成，点布置区空地可上场。"
   else
-    extra = "先点单位查看属性，再点左侧布置区空地即可上场。点两名相同星级单位可合成。开战前可撤下。"
+    extra = "先点单位查看属性，再点左侧布置区空地即可上场。点两名相同兵种，或把小丑点到其他兵种上，即可合成升级。开战前可撤下。"
   end
   love.graphics.printf(extra, a.x + 90, a.y + 14, 430, "left")
 
@@ -497,15 +508,13 @@ function UI.drawBench()
     love.graphics.setFont(Fonts.smallB)
     love.graphics.setColor(T.cream)
     love.graphics.print(b.item.name, b.x + 42, b.y + 6)
-    Sprites.drawStars(b.x + 50, b.y + 28, b.item.star, b.item.awakened)
+    Sprites.drawStars(b.x + 48, b.y + 28, b.item.star, b.item.awakenTier or 0)
     love.graphics.setFont(Fonts.smallB)
     love.graphics.setColor(T.gold)
-    love.graphics.print("×" .. b.item.count, b.x + 80, b.y + 20)
-    if canMerge then
-      love.graphics.setFont(Fonts.tiny)
-      love.graphics.setColor(0.70, 1.0, 0.55, 1)
-      love.graphics.print("可合成", b.x + 42, b.y + 36)
-    end
+    love.graphics.print("×" .. b.item.count, b.x + b.w - 26, b.y + 6)
+    love.graphics.setFont(Fonts.tiny)
+    love.graphics.setColor(canMerge and {0.70, 1.0, 0.55, 1} or T.goldLight)
+    love.graphics.print((b.item.level or 1) .. "级", b.x + 42, b.y + 36)
     if b.merge then
       local mh = U.hit(mx, my, b.merge)
       if mh then love.graphics.setColor(0.85, 0.65, 0.18, 1)
@@ -600,7 +609,7 @@ function UI.drawOverlay()
     love.graphics.printf("获得 " .. U.formatNum(Game.lastBattleReward or 0) .. " 金币", x + 24, y + 74, w - 48, "center")
     love.graphics.setFont(Fonts.body)
     love.graphics.setColor(T.cream)
-    love.graphics.printf("全体士兵已回满血，倒下的也已复活，并保留星级、转职与觉醒。", x + 24, y + 104, w - 48, "center")
+    love.graphics.printf("全体士兵已回满血，倒下的也已复活，并保留等级、转职与觉醒。", x + 24, y + 104, w - 48, "center")
     drawButton(T.nextBtn, "下 一 波", "ok", true)
   else
     love.graphics.setColor(T.danger)
@@ -772,7 +781,7 @@ function UI.drawStatPanel()
   love.graphics.setFont(Fonts.heading)
   love.graphics.setColor(T.goldLight)
   love.graphics.print(Units.displayName(u), x + 68, y + 12)
-  Sprites.drawStars(x + 80, y + 42, u.star or 1, u.awakened)
+  Sprites.drawStars(x + 80, y + 42, u.star or 1, u.awakenTier or 0)
   love.graphics.setFont(Fonts.tiny)
   love.graphics.setColor(T.muted)
   local sub = Units.roleText(u)
@@ -783,6 +792,7 @@ function UI.drawStatPanel()
   local hp = math.max(0, math.floor((u.hp or 0) + 0.5))
   local maxHp = math.max(1, math.floor((u.maxHp or 1) + 0.5))
   local rows = {
+    {"等级", Units.levelLabel(u) .. "    " .. Units.starText(u.star)},
     {"生命", hp .. " / " .. maxHp},
     {"攻击", tostring(math.floor((u.atk or 0) + 0.5))},
     {"速度", Units.speedText(u)},
@@ -846,7 +856,7 @@ function UI.drawCodex()
   love.graphics.printf("图  鉴", x, y + 16, w, "center")
   love.graphics.setFont(Fonts.body)
   love.graphics.setColor(T.cream)
-  love.graphics.printf("每个士兵会从 1 星逐步进化：升星、转职，再到觉醒。", x + 40, y + 54, w - 80, "center")
+  love.graphics.printf("吸收相同单位或小丑来升级。6 级转职，14 级二次转职，30 / 60 / 90 级觉醒。", x + 40, y + 54, w - 80, "center")
 
   local cb = {x = x + w - 96, y = y + 16, w = 72, h = 32}
   UI.codexClose = cb
@@ -887,13 +897,9 @@ function UI.drawCodex()
     end
     love.graphics.print(role, listX + 160, ry + 9)
     love.graphics.setColor(T.cream)
-    local path = "1 星 到 2 星 到 3 星"
-    if e.className then
-      path = path .. " 到转职「" .. e.className .. "」：" .. (e.classHint or "")
-    end
-    love.graphics.printf(path, listX + 92, ry + 28, listW - 110, "left")
+    love.graphics.printf(e.classPath or "", listX + 92, ry + 28, listW - 110, "left")
     love.graphics.setColor(T.gold)
-    love.graphics.printf("觉醒：转职后的 3 星与小丑合成，或两名相同 3 星合成。生命和攻击大幅提升，并带有金色光环。", listX + 92, ry + 46, listW - 110, "left")
+    love.graphics.printf(e.awakenPath or "", listX + 92, ry + 46, listW - 110, "left")
   end
 end
 
@@ -1022,6 +1028,10 @@ function UI.click(x, y)
         Audio.play("click")
       elseif act.id == "class" and Battle.selected then
         Game.tryClassChange(Battle.selected)
+      elseif act.id == "second" and Battle.selected then
+        Game.trySecondClass(Battle.selected)
+      elseif act.id == "awaken" and Battle.selected then
+        Game.tryAwaken(Battle.selected)
       end
       return "consume"
     end

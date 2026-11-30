@@ -1192,7 +1192,7 @@ function Battle.drawField()
         bar = (uu.alive or not Battle.running) and function()
           local top = select(1, Sprites.spriteTop(uu, uu.x, uu.y))
           hpBar(uu.x - 16, top - 10, 32, 4, uu.hp / uu.maxHp)
-          Sprites.drawStars(uu.x, top - 18, uu.star or 1, uu.awakened)
+          Sprites.drawStars(uu.x, top - 18, uu.star or 1, uu.awakenTier or 0, uu.level)
         end or nil,
       }
     end

@@ -6,7 +6,7 @@
 转运试作-windows/
   Slot.exe              启动器（love.exe 融了 launcher.love；0.4.4 换过一次，之后一般不用换）
   slot.love             游戏本体（以后的常规更新只换这个）
-  version.txt           当前版本号，目前是 0.4.4
+  version.txt           当前版本号，目前是 0.5.0
   restart-helper.vbs    旧重启助手，已不再使用，可留在文件夹里
   使用说明.txt
   *.dll, game.ico, license.txt, readme.txt
@@ -29,7 +29,7 @@
 - `version.txt`
 - `使用说明.txt`（可选，建议一起换）
 
-覆盖后双击原来的 `Slot.exe` 即可。左上角应显示 `v0.4.4`。
+覆盖后双击原来的 `Slot.exe` 即可。左上角应显示 `v0.5.0`。
 
 ## 以后推送更新（不用压缩包、不用解压）
 
@@ -50,7 +50,9 @@
 
 0.4.3 只改游戏本体（去掉左侧基地塔、基地生命改为 7 点、整理战场顶栏），不必再换 `Slot.exe`。把 `later-update/` 里的 `slot.love.pending` 和 `version.pending.txt` 放到安装目录即可。
 
-0.4.4 把自动重启从 `restart-helper.vbs` 改成了由 `Slot.exe` 自己等待旧进程。检测与等待逻辑都在启动器里，所以这一次必须先关游戏，再同时覆盖 `Slot.exe`、`slot.love` 和 `version.txt`。只放 pending 文件不够，旧启动器不会处理 `--wait-pid`。
+0.4.4 把自动重启从 `restart-helper.vbs` 改成了由 `Slot.exe` 自己等待旧进程。检测与等待逻辑都在启动器里，所以那一次必须先关游戏，再同时覆盖 `Slot.exe`、`slot.love` 和 `version.txt`。只放 pending 文件不够，旧启动器不会处理 `--wait-pid`。
+
+0.5.0 只改游戏本体：合成改为按等级吸收，6 / 14 级转职，30 / 60 / 90 级觉醒。不必再换 `Slot.exe`。把 `later-update/` 里的 `slot.love.pending` 和 `version.pending.txt` 放到安装目录即可。
 
 这一版没有公开的在线检查地址，因此不会去访问服务器，也不会出现「服务器失败」之类的提示。「试试更新」只看安装目录里有没有 pending 文件。
 

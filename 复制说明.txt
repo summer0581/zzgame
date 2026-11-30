@@ -12,9 +12,11 @@
 不要删除原来的 DLL、game.ico、license.txt、readme.txt。
 如果文件夹里已有 restart-helper.vbs，可以留着，但 0.4.4 已经不再使用它。
 
-覆盖完成后，双击该文件夹里的 Slot.exe。左上角应显示 v0.4.4。
+覆盖完成后，双击该文件夹里的 Slot.exe。左上角应显示 v0.5.0。
 
-0.4.4 改了启动器的自动重启方式：点「重启并更新」后，会再打开一个 Slot.exe 等待旧窗口退出，然后自动进游戏。只把 later-update 里的 pending 文件放进去是不够的，必须先关掉游戏，再同时覆盖 Slot.exe 和 slot.love。
+0.4.4 改了启动器的自动重启方式：点「重启并更新」后，会再打开一个 Slot.exe 等待旧窗口退出，然后自动进游戏。若安装目录里还是更早的融合版 Slot.exe，只把 later-update 里的 pending 文件放进去是不够的，必须先关掉游戏，再同时覆盖 Slot.exe 和 slot.love。
+
+0.5.0 只改游戏里的等级成长，启动器与 0.4.4 相同。若他已经在用 0.4.4 的 Slot.exe，这次不必再覆盖启动器，把 slot.love.pending 和 version.pending.txt 放进去即可。
 
 以后再更新时，若只改游戏本体、不必换启动器，才可以用 later-update 文件夹中的 slot.love.pending 和 version.pending.txt。
 
