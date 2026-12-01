@@ -12,7 +12,7 @@ Symbols.list = {
   { id = "mage",    name = "法师",   rarity = "medium", rarityName = "中等", payout = 140, weight = 12, color = {0.72, 0.46, 0.96}, role = "范围魔法", hp = 64,  atk = 15, period = 1.30, range = 0,  aoe = 58, melee = false, speed = 74,  hint = "后排施法，命中时溅射周围敌人" },
   { id = "cavalry", name = "骑兵",   rarity = "medium", rarityName = "中等", payout = 140, weight = 11, color = {0.90, 0.34, 0.36}, role = "快速突击", hp = 95,  atk = 20, period = 0.62, range = 64, aoe = 0,  melee = true,  speed = 128, hint = "攻速快，每三次攻击会冲锋暴击" },
   { id = "duelist", name = "决斗者", rarity = "rare",   rarityName = "稀有", payout = 320, weight = 5,  color = {0.96, 0.80, 0.28}, role = "高伤脆皮", hp = 72,  atk = 34, period = 0.72, range = 60, aoe = 0,  melee = true,  speed = 102, hint = "伤害很高，但比较怕挨打" },
-  { id = "joker",   name = "小丑",   rarity = "wild",   rarityName = "百搭", payout = 800, weight = 4,  color = {0.95, 0.32, 0.68}, role = "光环支援", hp = 80,  atk = 9,  period = 1.00, range = 0,  aoe = 0,  melee = false, speed = 84,  hint = "为附近友军提升 25% 攻击；合成进其他兵种时，会把自身等级注入对方" },
+  { id = "joker",   name = "小丑",   rarity = "wild",   rarityName = "百搭", payout = 800, weight = 4,  color = {0.95, 0.32, 0.68}, role = "光环支援", hp = 80,  atk = 9,  period = 1.00, range = 0,  aoe = 0,  melee = false, speed = 84,  hint = "为附近友军提升 25% 攻击。任何兵种都能把等级注入另一个单位" },
 }
 
 Symbols.byId = {}

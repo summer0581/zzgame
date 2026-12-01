@@ -83,6 +83,10 @@ function Demo.detect(argv)
       Demo.shotsV072 = true
       return true
     end
+    if a == "--shots-v080" then
+      Demo.shotsV080 = true
+      return true
+    end
   end
   return false
 end
@@ -217,6 +221,10 @@ function Demo.start()
     Demo.state = "v070_compare"
     Demo.t = 0
     print("[demo] capturing v0.7.0 shots")
+  elseif Demo.shotsV080 then
+    Demo.state = "v080_before"
+    Demo.t = 0
+    print("[demo] capturing v0.8.0 merge shots")
   elseif Demo.shotsV071 or Demo.shotsV072 then
     Demo.state = "v071_compare"
     Demo.t = 0
@@ -661,13 +669,64 @@ local function runSelftest()
       ok("小丑注入等级，留下盾")
     end
   end
-  local spear = Game.recruit("spear", 1)[1]
-  local mixed = Game.tryMerge(shield, spear)
-  if mixed then
-    fail("different classes should not merge")
-  else
-    ok("不同兵种不能合成")
+  -- Cross-type: the first unit is consumed, the second stays and keeps its species.
+  Game.bench = {}
+  local mage = Game.recruit("mage", 1)[1]
+  local spearFeed = Game.recruit("spear", 1, { level = 2 })[1]
+  local fed = Game.tryMerge(spearFeed, mage)
+  local spearLeft = false
+  for _, u in ipairs(Game.bench) do
+    if u == spearFeed then spearLeft = true end
   end
+  if not fed or mage.symbol ~= "mage" or mage.level ~= 3 or spearLeft then
+    fail("spear should feed a mage to level 3, got " .. tostring(mage.symbol)
+      .. " lv" .. tostring(mage.level))
+  elseif not mage.imprint or mage.imprint.id ~= "spear" then
+    fail("cross merge should pass the spear imprint")
+  elseif not (Game.message or ""):find("留下", 1, true) then
+    fail("merge message should say who stays: " .. tostring(Game.message))
+  else
+    ok("矛被吸收，法师留下并升到 3 级")
+  end
+  local sameA = Game.recruit("shield", 1)[1]
+  local sameB = Game.recruit("shield", 1)[1]
+  Game.tryMerge(sameA, sameB)
+  if sameB.symbol ~= "shield" or sameB.level ~= 2 then
+    fail("same-type merge should keep the second shield at level 2, got "
+      .. tostring(sameB.symbol) .. " lv" .. tostring(sameB.level))
+  else
+    ok("同种合并仍然可用，后点的盾留下")
+  end
+  Game.bench = {}
+  local gateFeed = Game.recruit("shield", 1, { level = 5 })[1]
+  local gateMage = Game.recruit("mage", 1)[1]
+  Game.tryMerge(gateFeed, gateMage)
+  local offerIds = {}
+  if Game.classOffer and Game.classOffer.options then
+    for _, c in ipairs(Game.classOffer.options) do offerIds[c.id] = true end
+  end
+  if gateMage.symbol ~= "mage" or gateMage.level ~= 6 or Game.classOffer.unit ~= gateMage
+      or not offerIds.frost or not offerIds.blaze then
+    fail("crossing level 6 by cross-merge should offer mage classes, lv="
+      .. tostring(gateMage.level) .. " offer=" .. tostring(Game.classOffer and Game.classOffer.unit == gateMage))
+  else
+    ok("跨种升到 6 级，弹出法师转职")
+  end
+  Game.tryClassChange(gateMage, "frost")
+  if gateMage.classId ~= "frost" then
+    fail("mage should become 冰霜术士")
+  end
+  local secondFeed = Game.recruit("shield", 1, { level = 8 })[1]
+  Game.tryMerge(secondFeed, gateMage)
+  if gateMage.level ~= 14 or gateMage.classId ~= "frost" or gateMage.symbol ~= "mage"
+      or not Game.classOffer or Game.classOffer.tier ~= 2 or Game.classOffer.unit ~= gateMage then
+    fail("crossing level 14 should offer the mage's second class, lv="
+      .. tostring(gateMage.level) .. " class=" .. tostring(gateMage.classId)
+      .. " tier=" .. tostring(Game.classOffer and Game.classOffer.tier))
+  else
+    ok("跨种升到 14 级，弹出当前职业的二次转职")
+  end
+  Game.closeClassOffer()
 
   -- High-level copies add levels; they do not awaken by merging.
   Game.bench = {}
@@ -838,10 +897,10 @@ local function runSelftest()
     end
   end
 
-  if Version.string ~= "0.7.2" then
-    fail("version should be 0.7.2, got " .. tostring(Version.string))
+  if Version.string ~= "0.8.0" then
+    fail("version should be 0.8.0, got " .. tostring(Version.string))
   else
-    ok("version string is 0.7.2")
+    ok("version string is 0.8.0")
   end
 
   do
@@ -1825,8 +1884,89 @@ local function updateV071(dt)
   end
 end
 
+local function setupV080Before()
+  Game.reset()
+  Game.bench = {}
+  Battle.resetRun()
+  UI.codexOpen = false
+  Game.classOffer = nil
+  Game.awakenOffer = nil
+  Demo.v080Feed = putOnField("shield", { level = 2 }, fieldSpot(0.30, 0.40))
+  Demo.v080Keep = putOnField("mage", { level = 1 }, fieldSpot(0.62, 0.70))
+  Battle.select(Demo.v080Feed)
+  Game.message = "先点盾，再点法师：盾被吸收，法师留下"
+end
+
+local function setupV080Same()
+  Game.reset()
+  Game.bench = {}
+  Battle.resetRun()
+  UI.codexOpen = false
+  Game.classOffer = nil
+  Game.awakenOffer = nil
+  local a = putOnField("shield", { level = 1 }, fieldSpot(0.32, 0.42))
+  local b = putOnField("shield", { level = 1 }, fieldSpot(0.58, 0.68))
+  Game.tryMerge(a, b)
+end
+
+local function setupV080Class()
+  Game.reset()
+  Game.bench = {}
+  Battle.resetRun()
+  UI.codexOpen = false
+  local feed = putOnField("spear", { level = 5 }, fieldSpot(0.30, 0.45))
+  local mage = putOnField("mage", { level = 1 }, fieldSpot(0.62, 0.70))
+  Game.tryMerge(feed, mage)
+end
+
+local function updateV080(dt)
+  Demo.t = Demo.t + dt
+  local s = Demo.state
+  if s == "v080_before" and Demo.t >= 0.05 then
+    setupV080Before()
+    Demo.state = "v080_before_shot"
+    Demo.t = 0
+  elseif s == "v080_before_shot" and Demo.t >= 0.3 then
+    Demo.request("v080-before.png")
+    Demo.state = "v080_after"
+    Demo.t = 0
+  elseif s == "v080_after" and Demo.t >= 0.05 then
+    Game.tryMerge(Demo.v080Feed, Demo.v080Keep)
+    Demo.state = "v080_after_shot"
+    Demo.t = 0
+  elseif s == "v080_after_shot" and Demo.t >= 0.25 then
+    Demo.request("v080-after.png")
+    Demo.state = "v080_same"
+    Demo.t = 0
+  elseif s == "v080_same" and Demo.t >= 0.05 then
+    setupV080Same()
+    Demo.state = "v080_same_shot"
+    Demo.t = 0
+  elseif s == "v080_same_shot" and Demo.t >= 0.25 then
+    Demo.request("v080-same.png")
+    Demo.state = "v080_class"
+    Demo.t = 0
+  elseif s == "v080_class" and Demo.t >= 0.05 then
+    setupV080Class()
+    Demo.state = "v080_class_shot"
+    Demo.t = 0
+  elseif s == "v080_class_shot" and Demo.t >= 0.3 then
+    Demo.request("v080-class6.png")
+    Demo.state = "v080_done"
+    Demo.t = 0
+  elseif s == "v080_done" and Demo.t >= 0.3 and not Demo.pending then
+    Demo.done = true
+    print("[demo] v0.8.0 shots done")
+    love.event.quit()
+  end
+end
+
 function Demo.update(dt)
   if not Demo.enabled or Demo.done then return end
+  if Demo.shotsV080 then
+    updateV080(dt)
+    return
+  end
   if Demo.shotsV071 or Demo.shotsV072 then
     updateV071(dt)
     return

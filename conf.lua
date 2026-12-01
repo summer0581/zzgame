@@ -29,7 +29,7 @@ function love.conf(t)
     if type(arg) == "table" then
       for _, a in pairs(arg) do
         a = tostring(a)
-        if a == "--windowed" or a == "--selftest" or a == "--demo" or a == "--demo-screenshots" or a == "--shots-v060" or a == "--shots-v070" or a == "--shots-v071" or a == "--shots-v072" then
+        if a == "--windowed" or a == "--selftest" or a == "--demo" or a == "--demo-screenshots" or a == "--shots-v060" or a == "--shots-v070" or a == "--shots-v071" or a == "--shots-v072" or a == "--shots-v080" then
           windowed = true
         end
       end

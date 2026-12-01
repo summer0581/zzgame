@@ -412,7 +412,7 @@ function UI.drawRoles()
   y = y + 4
   love.graphics.setFont(Fonts.tiny)
   love.graphics.setColor(T.dim)
-  love.graphics.printf("合成会传入兵种刻印（1 个栏，满了折算为 1 级）。6 / 14 级转职带主动技能。每关 10 波。", x, y, w, "left")
+  love.graphics.printf("任何兵种都能互相吸收升级：先点被吸收的，再点留下的。刻印 1 栏。每关 10 波。", x, y, w, "left")
 end
 
 function UI.drawButtons()
@@ -465,9 +465,9 @@ function UI.drawBench()
     elseif Units.canAwaken(sel) then
       extra = extra .. "，可觉醒"
     end
-    extra = extra .. "。再点相同兵种或小丑可合成，点布置区空地可上场。"
+    extra = extra .. "。再点另一名单位：这一名被吸收，后点的留下并加上这些等级。"
   else
-    extra = "先点单位查看属性，再点左侧布置区空地即可上场。点两名相同兵种，或把小丑点到其他兵种上，即可合成升级。开战前可撤下。"
+    extra = "先点被吸收的单位，再点要留下的单位。任何兵种都可以把等级注入另一个。开战前可撤下。"
   end
   love.graphics.printf(extra, a.x + 90, a.y + 14, 430, "left")
 
@@ -895,7 +895,7 @@ function UI.drawCodex()
   love.graphics.printf("图  鉴", x, y + 16, w, "center")
   love.graphics.setFont(Fonts.body)
   love.graphics.setColor(T.cream)
-  love.graphics.printf("合成传入兵种刻印。6 级和 14 级各选一次转职并获得主动技能。觉醒 30 / 60 / 90 级，每次三选一。", x + 28, y + 52, w - 56, "center")
+  love.graphics.printf("先点被吸收的单位，再点留下的单位，任何兵种都能这样升级。6 / 14 级转职，觉醒 30 / 60 / 90 三选一。", x + 28, y + 52, w - 56, "center")
 
   local cb = {x = x + w - 96, y = y + 16, w = 72, h = 32}
   UI.codexClose = cb

@@ -350,32 +350,25 @@ function Game.tryMerge(a, b)
     return false, Game.message
   end
   local keep, consumed = Units.pickKeep(a, b, kind)
-  -- Keep a unit that is already on the field, except when a joker is being
-  -- fed into another class: the other class must remain.
-  if kind ~= "absorb_joker" then
-    if Game.isOnField(a) and not Game.isOnField(b) then
-      keep, consumed = a, b
-    elseif Game.isOnField(b) and not Game.isOnField(a) then
-      keep, consumed = b, a
-    end
-  end
+  local consumedName = Units.displayName(consumed)
   local _, report = Units.mergeInto(keep, consumed, kind)
-  if Units.canClassChange(keep) or Units.canSecondClass(keep) then
-    Game.openClassOffer(keep)
-  end
+  local offered = Game.offerNextGrowth(keep)
   if Game.isOnField(consumed) then
     Battle.removeUnit(consumed)
   else
     Game.removeFromBench(consumed)
   end
-  if Battle.selected == consumed then
-    Battle.select(keep)
-  end
+  Battle.select(keep)
   local label = string.format(
-    "合成成功：「%s」升至 %d 级",
+    "「%s」被吸收，「%s」留下，升至 %d 级",
+    consumedName,
     Units.displayName(keep),
     keep.level or 1
   )
+  if keep.x and consumed.x then
+    Game.addFloater("被吸收", consumed.x, (consumed.y or 0) - 24, {1, 0.55, 0.45, 1})
+    Game.addFloater("留下", keep.x, (keep.y or 0) - 36, {0.55, 1, 0.55, 1})
+  end
   if report and report.action == "gain" then
     label = string.format("%s，获得「%s」%d 级", label, report.name, report.level or 1)
   elseif report and report.action == "upgrade" then
@@ -388,9 +381,21 @@ function Game.tryMerge(a, b)
   end
   keep.lastImprintReport = report
   Game.message = label
-  Game.banner(label, "ok", 2.0)
+  if not offered then
+    Game.banner(label, "ok", 2.4)
+  end
   Audio.play("core")
   return true, keep
+end
+
+function Game.offerNextGrowth(u)
+  if Units.canClassChange(u) or Units.canSecondClass(u) then
+    return Game.openClassOffer(u)
+  end
+  if Units.canAwaken(u) then
+    return Game.openAwakenOffer(u)
+  end
+  return false
 end
 
 function Game.openClassOffer(u)
@@ -425,10 +430,8 @@ function Game.tryClassChange(u, classId)
   Game.message = tierName .. "为「" .. c.name .. "」"
   Game.banner(Game.message, "core", 2.2)
   Audio.play("place")
-  -- A merge can jump past both gates. Offer the second choice immediately.
-  if Units.canSecondClass(u) then
-    Game.openClassOffer(u)
-  end
+  -- A merge can jump past both gates. Offer the next choice immediately.
+  Game.offerNextGrowth(u)
   return true, c
 end
 

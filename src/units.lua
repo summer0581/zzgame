@@ -312,21 +312,12 @@ function Units.canMerge(a, b)
   if not a or not b or a == b then
     return false, "无法合成"
   end
-  if a.symbol == b.symbol then
-    return true, "absorb"
-  end
-  if a.symbol == "joker" or b.symbol == "joker" then
-    return true, "absorb_joker"
-  end
-  return false, "需要两名相同兵种，或用小丑把等级注入其他兵种"
+  -- Any species can feed its levels into any other unit.
+  return true, "absorb"
 end
 
-function Units.pickKeep(a, b, kind)
-  if kind == "absorb_joker" then
-    if a.symbol == "joker" and b.symbol ~= "joker" then return b, a end
-    if b.symbol == "joker" and a.symbol ~= "joker" then return a, b end
-  end
-  -- Click-source then click-target: the target (b) remains.
+function Units.pickKeep(a, b, _kind)
+  -- First click (a) is consumed. Second click (b) stays and gains the levels.
   return b, a
 end
 
@@ -610,7 +601,7 @@ function Units.codexEntries()
       classSprite2 = t1[2] and t1[2].sprite or nil,
       options = t1,
     }
-    e.star1 = "吸收相同单位或小丑来升级。" .. (def.hint or def.role)
+    e.star1 = "先点被吸收的单位，再点这一名：它留下，并加上对方的全部等级。" .. (def.hint or def.role)
     e.star2 = Symbols.gates.class1 .. " 级：从两个职业里选一个。"
     e.star3 = Symbols.gates.class2 .. " 级：按所选职业再选一次进阶。"
     if #names > 0 then
