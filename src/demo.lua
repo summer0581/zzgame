@@ -13,6 +13,7 @@ local Updater = require "src.updater"
 local Version = require "src.version"
 local UI      = require "src.ui"
 local Scale   = require "src.scale"
+local Sprites = require "src.sprites"
 
 local Demo = {}
 Demo.enabled = false
@@ -85,6 +86,10 @@ function Demo.detect(argv)
     end
     if a == "--shots-v080" then
       Demo.shotsV080 = true
+      return true
+    end
+    if a == "--shots-v090" then
+      Demo.shotsV090 = true
       return true
     end
   end
@@ -225,6 +230,10 @@ function Demo.start()
     Demo.state = "v080_before"
     Demo.t = 0
     print("[demo] capturing v0.8.0 merge shots")
+  elseif Demo.shotsV090 then
+    Demo.state = "v090_lineup"
+    Demo.t = 0
+    print("[demo] capturing v0.9.0 infantry shots")
   elseif Demo.shotsV071 or Demo.shotsV072 then
     Demo.state = "v071_compare"
     Demo.t = 0
@@ -897,10 +906,37 @@ local function runSelftest()
     end
   end
 
-  if Version.string ~= "0.8.0" then
-    fail("version should be 0.8.0, got " .. tostring(Version.string))
+  if Version.string ~= "0.9.0" then
+    fail("version should be 0.9.0, got " .. tostring(Version.string))
   else
-    ok("version string is 0.8.0")
+    ok("version string is 0.9.0")
+  end
+
+  do
+    local function expectLayout(id, layout)
+      local d = Sprites.defs[id]
+      local got = d and d.layout or "puny"
+      if got ~= layout then
+        fail("sprite " .. id .. " layout " .. tostring(got) .. " wanted " .. layout)
+        return false
+      end
+      return true
+    end
+    local infantry = { "shield", "spear", "bow", "mage", "duelist", "bastion", "breaker", "volley", "frost", "saint" }
+    local good = true
+    for _, id in ipairs(infantry) do
+      if not expectLayout(id, "lm") then good = false break end
+    end
+    if good and expectLayout("cavalry", "horse") and expectLayout("vanguard", "horse")
+        and expectLayout("joker", "puny") and expectLayout("fate", "puny") then
+      local cav = Sprites.defs.cavalry
+      local jester = Sprites.defs.joker
+      if cav.drawScale ~= 2 or not tostring(jester.file):find("jester", 1, true) then
+        fail("cavalry scale or jester file changed")
+      else
+        ok("LuizMelo infantry, Admurin cavalry, Puny jester")
+      end
+    end
   end
 
   do
@@ -1961,8 +1997,217 @@ local function updateV080(dt)
   end
 end
 
+local function dropAt(symbol, opts, x, y, anim, facing, t)
+  T.fieldCap = 48
+  local u = putOnField(symbol, opts, x, y)
+  if not u then return nil end
+  u.x, u.y = x, y
+  u.homeX, u.homeY = x, y
+  u.facing = facing or "E"
+  if anim then
+    u.anim = anim
+    u.animT = t or 0
+    u.animDone = false
+  end
+  return u
+end
+
+local function clearStage()
+  Game.reset()
+  Game.bench = {}
+  Battle.resetRun()
+  UI.codexOpen = false
+  Game.classOffer = nil
+  Game.awakenOffer = nil
+  Battle.clearSelect()
+end
+
+local function flattenScales()
+  -- Level bulk is a separate stat. These shots compare the sculpt itself.
+  for _, u in ipairs(Battle.units) do
+    u.visualScale = 1
+  end
+end
+
+local function rowOf(entries, y)
+  local n = #entries
+  local x0 = T.field.x + 70
+  local span = T.field.w - 140
+  local gap = (n <= 1) and 0 or (span / (n - 1))
+  for i, e in ipairs(entries) do
+    dropAt(e[1], e[2] or { level = 1 }, x0 + (i - 1) * gap, y, e[3], e[4], e[5])
+  end
+end
+
+local function setupV090Lineup()
+  clearStage()
+  local y = T.field.y + T.field.h * 0.62
+  rowOf({
+    {"shield"}, {"spear"}, {"bow"}, {"mage"}, {"duelist"}, {"joker"}, {"cavalry"},
+  }, y)
+  Game.message = "1 级步兵、小丑和骑兵"
+end
+
+local function setupV090Melee()
+  clearStage()
+  local y1 = T.field.y + T.field.h * 0.28
+  local y2 = T.field.y + T.field.h * 0.55
+  local y3 = T.field.y + T.field.h * 0.82
+  rowOf({
+    {"shield", {level = 1}},
+    {"shield", {level = 6, classId = "bastion"}},
+    {"shield", {level = 6, classId = "thorn"}},
+    {"shield", {level = 14, classId = "gate", classTier = 2}},
+    {"shield", {level = 14, classId = "bulwark", classTier = 2}},
+    {"shield", {level = 14, classId = "briar", classTier = 2}},
+    {"shield", {level = 14, classId = "pike", classTier = 2}},
+  }, y1)
+  rowOf({
+    {"spear", {level = 1}},
+    {"spear", {level = 6, classId = "breaker"}},
+    {"spear", {level = 6, classId = "lancer"}},
+    {"spear", {level = 14, classId = "sunpierce", classTier = 2}},
+    {"spear", {level = 14, classId = "quake", classTier = 2}},
+    {"spear", {level = 14, classId = "rush", classTier = 2}},
+    {"spear", {level = 14, classId = "flurry", classTier = 2}},
+  }, y2)
+  rowOf({
+    {"duelist", {level = 1}},
+    {"duelist", {level = 6, classId = "saint"}},
+    {"duelist", {level = 6, classId = "shade"}},
+    {"duelist", {level = 14, classId = "blood", classTier = 2}},
+    {"duelist", {level = 14, classId = "execute", classTier = 2}},
+    {"duelist", {level = 14, classId = "flash", classTier = 2}},
+    {"duelist", {level = 14, classId = "twin", classTier = 2}},
+  }, y3)
+  flattenScales()
+  Game.message = "盾、矛、决斗者的 1 / 6 / 14 级外形"
+end
+
+local function setupV090Ranged()
+  clearStage()
+  local y1 = T.field.y + T.field.h * 0.36
+  local y2 = T.field.y + T.field.h * 0.74
+  rowOf({
+    {"bow", {level = 1}},
+    {"bow", {level = 6, classId = "volley"}},
+    {"bow", {level = 6, classId = "hawk"}},
+    {"bow", {level = 14, classId = "cloud", classTier = 2}},
+    {"bow", {level = 14, classId = "squad", classTier = 2}},
+    {"bow", {level = 14, classId = "rapid", classTier = 2}},
+    {"bow", {level = 14, classId = "burst", classTier = 2}},
+  }, y1)
+  rowOf({
+    {"mage", {level = 1}},
+    {"mage", {level = 6, classId = "frost"}},
+    {"mage", {level = 6, classId = "blaze"}},
+    {"mage", {level = 14, classId = "blizzard", classTier = 2}},
+    {"mage", {level = 14, classId = "frostgun", classTier = 2}},
+    {"mage", {level = 14, classId = "core", classTier = 2}},
+    {"mage", {level = 14, classId = "cinder", classTier = 2}},
+  }, y2)
+  flattenScales()
+  Game.message = "弓和法师的 1 / 6 / 14 级外形"
+end
+
+local function setupV090Anims()
+  clearStage()
+  local y1 = T.field.y + T.field.h * 0.38
+  local y2 = T.field.y + T.field.h * 0.74
+  rowOf({
+    {"shield", {level = 1}, "walk", "E", 0.15},
+    {"spear", {level = 1}, "walk", "W", 0.28},
+    {"bow", {level = 1}, "walk", "E", 0.33},
+    {"mage", {level = 1}, "walk", "W", 0.2},
+    {"duelist", {level = 1}, "walk", "E", 0.4},
+    {"cavalry", {level = 1}, "walk", "E", 0.18},
+  }, y1)
+  rowOf({
+    {"shield", {level = 6, classId = "bastion"}, "sword", "E", 0.22},
+    {"spear", {level = 1}, "sword", "W", 0.22},
+    {"bow", {level = 6, classId = "volley"}, "bow", "E", 0.28},
+    {"mage", {level = 6, classId = "blaze"}, "staff", "E", 0.2},
+    {"duelist", {level = 6, classId = "shade"}, "sword", "W", 0.24},
+  }, y2)
+  flattenScales()
+  Game.message = "行走和攻击"
+end
+
+local function setupV090Panel()
+  clearStage()
+  local u = dropAt("shield", {
+    level = 6, classId = "bastion",
+    imprint = { id = "shield", level = 2 },
+  }, T.field.x + T.field.w * 0.42, T.field.y + T.field.h * 0.62, "idle", "E", 0.1)
+  Battle.select(u)
+  Game.message = "壁垒卫士的头像和属性"
+end
+
+local function updateV090(dt)
+  Demo.t = Demo.t + dt
+  local s = Demo.state
+  if s == "v090_lineup" and Demo.t >= 0.05 then
+    setupV090Lineup()
+    Demo.state = "v090_lineup_shot"
+    Demo.t = 0
+  elseif s == "v090_lineup_shot" and Demo.t >= 0.3 then
+    Demo.request("v090-lineup.png")
+    Demo.state = "v090_melee"
+    Demo.t = 0
+  elseif s == "v090_melee" and Demo.t >= 0.05 then
+    setupV090Melee()
+    Demo.state = "v090_melee_shot"
+    Demo.t = 0
+  elseif s == "v090_melee_shot" and Demo.t >= 0.3 then
+    Demo.request("v090-class-melee.png")
+    Demo.state = "v090_ranged"
+    Demo.t = 0
+  elseif s == "v090_ranged" and Demo.t >= 0.05 then
+    setupV090Ranged()
+    Demo.state = "v090_ranged_shot"
+    Demo.t = 0
+  elseif s == "v090_ranged_shot" and Demo.t >= 0.3 then
+    Demo.request("v090-class-ranged.png")
+    Demo.state = "v090_anims"
+    Demo.t = 0
+  elseif s == "v090_anims" and Demo.t >= 0.05 then
+    setupV090Anims()
+    Demo.state = "v090_anims_shot"
+    Demo.t = 0
+  elseif s == "v090_anims_shot" and Demo.t >= 0.3 then
+    Demo.request("v090-anims.png")
+    Demo.state = "v090_panel"
+    Demo.t = 0
+  elseif s == "v090_panel" and Demo.t >= 0.05 then
+    setupV090Panel()
+    Demo.state = "v090_panel_shot"
+    Demo.t = 0
+  elseif s == "v090_panel_shot" and Demo.t >= 0.3 then
+    Demo.request("v090-portrait.png")
+    Demo.state = "v090_codex"
+    Demo.t = 0
+  elseif s == "v090_codex" and Demo.t >= 0.05 then
+    clearStage()
+    UI.codexOpen = true
+    Demo.state = "v090_codex_shot"
+    Demo.t = 0
+  elseif s == "v090_codex_shot" and Demo.t >= 0.35 then
+    Demo.request("v090-codex.png")
+    Demo.state = "v090_done"
+    Demo.t = 0
+  elseif s == "v090_done" and Demo.t >= 0.3 and not Demo.pending then
+    Demo.done = true
+    print("[demo] v0.9.0 shots done")
+    love.event.quit()
+  end
+end
+
 function Demo.update(dt)
   if not Demo.enabled or Demo.done then return end
+  if Demo.shotsV090 then
+    updateV090(dt)
+    return
+  end
   if Demo.shotsV080 then
     updateV080(dt)
     return

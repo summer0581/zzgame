@@ -956,12 +956,19 @@ local function drawChoiceCard(card, title, lines, spriteId, hovered, accent)
   love.graphics.setColor(accent or T.gold)
   U.rr("line", card.x + 1, card.y + 1, card.w - 2, card.h - 2, 12)
   if spriteId then
+    local drawOpts = { noShadow = false }
+    local sdef = Sprites.defs and Sprites.defs[spriteId]
+    -- Puny sheets are drawn small on the card. Calibrated sculpts keep the
+    -- same scale they use on the field, so a class preview matches the unit.
+    if not (sdef and sdef.drawScale) then
+      drawOpts.scale = 2
+    end
     Sprites.drawEntity({
       sprite = spriteId,
       anim = "idle",
       animT = Game.time or 0,
       facing = "E",
-    }, card.x + card.w * 0.5, card.y + 136, { scale = 2, noShadow = false })
+    }, card.x + card.w * 0.5, card.y + 136, drawOpts)
   end
   love.graphics.setFont(Fonts.heading)
   love.graphics.setColor(T.goldLight)

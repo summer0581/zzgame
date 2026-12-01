@@ -1,5 +1,6 @@
 -- Pixel characters, terrain, and projectiles.
--- Art: Shade's Puny Characters + Puny World (CC0). See assets/licenses/.
+-- Art: Shade's Puny Characters + Puny World (CC0), LuizMelo infantry (CC0),
+-- and Admurin riders. See assets/licenses/.
 
 local T = require "src.theme"
 
@@ -85,23 +86,54 @@ local function makeQuads(img, fw, fh, cols, rows)
   return quads
 end
 
+local function animsFromClips(clips)
+  local anims = {}
+  for name, clip in pairs(clips or {}) do
+    local cols = {}
+    local n = clip.count or 1
+    local start = clip.start or 0
+    for i = 0, n - 1 do
+      cols[#cols + 1] = start + i
+    end
+    anims[name] = {
+      cols = cols,
+      fps = clip.fps or 8,
+      loop = clip.loop and true or false,
+      strike = clip.strike,
+    }
+  end
+  return anims
+end
+
 local function addPromotionSprites()
+  local okL, LM = pcall(require, "src.luizmelo_defs")
+  if okL and LM and LM.base then
+    for id, spec in pairs(LM.base) do
+      DEFS[id] = spec
+    end
+  end
   local ok, Symbols = pcall(require, "src.symbols")
   if not ok or not Symbols or not Symbols.classList then return end
   for _, c in ipairs(Symbols.classList) do
-    local cav = c.symbol == "cavalry"
-    DEFS[c.id] = {
-      file = "assets/characters/cls_" .. c.id .. ".png",
-      attack = c.attack or "sword",
-      facing = "E",
-      footY = cav and 63 or 35,
-      topY = cav and 6 or nil,
-      fw = cav and 64 or 56,
-      fh = cav and 64 or 48,
-      layout = cav and "horse" or nil,
-      drawScale = cav and 2 or nil,
-      portrait = cav and { 32, 40, 58, 52 } or { 28, 16, 22, 22 },
-    }
+    local lm = okL and LM and LM.classes and LM.classes[c.id]
+    if lm then
+      lm.attack = c.attack or lm.attack or "sword"
+      DEFS[c.id] = lm
+    else
+      local cav = c.symbol == "cavalry"
+      DEFS[c.id] = {
+        file = "assets/characters/cls_" .. c.id .. ".png",
+        attack = c.attack or "sword",
+        facing = "E",
+        footY = cav and 63 or 35,
+        topY = cav and 6 or nil,
+        fw = cav and 64 or 56,
+        fh = cav and 64 or 48,
+        layout = cav and "horse" or nil,
+        drawScale = cav and 2 or nil,
+        portrait = cav and { 32, 40, 58, 52 } or { 28, 16, 22, 22 },
+      }
+    end
   end
   DEFS.miniboss = {
     file = "assets/characters/boss_mini.png",
@@ -138,6 +170,11 @@ function Sprites.load()
       def.quads = makeQuads(def.img, def.fw, def.fh, cols, 2)
       def.rows = 2
       def.anims = HORSE_ANIMS
+    elseif def.layout == "lm" then
+      local cols = math.floor(def.img:getWidth() / def.fw)
+      def.quads = makeQuads(def.img, def.fw, def.fh, cols, 2)
+      def.rows = 2
+      def.anims = animsFromClips(def.clips)
     elseif def.layout == "ew" then
       def.quads = makeQuads(def.img, def.fw, def.fh, 24, 2)
       def.rows = 2
@@ -158,6 +195,9 @@ function Sprites.load()
   Sprites.treeC  = loadImage("assets/terrain/tree_c.png")
   Sprites.treeS  = loadImage("assets/terrain/tree_small.png")
   Sprites.arrow  = loadImage("assets/projectiles/arrow.png")
+  if love.filesystem.getInfo("assets/projectiles/lm_arrow.png") then
+    Sprites.lmArrow = loadImage("assets/projectiles/lm_arrow.png")
+  end
   Sprites.orb    = loadImage("assets/projectiles/orb.png")
   Sprites.star   = loadImage("assets/projectiles/spark.png")
   Sprites.hit    = loadImage("assets/projectiles/hit.png")
@@ -281,7 +321,7 @@ local function dirRow(def, facing)
   if def.layout == "slime" then
     return 0
   end
-  if def.layout == "ew" or def.layout == "horse" then
+  if def.layout == "ew" or def.layout == "horse" or def.layout == "lm" then
     if facing == "W" or facing == "NW" or facing == "SW" then
       return 1
     end
@@ -322,7 +362,7 @@ function Sprites.drawEntity(entity, x, y, opts)
   if not quad then return end
 
   local scale = opts.scale or ((entity.visualScale or 1) * (def.drawScale or SCALE))
-  local ox = def.fw * 0.5
+  local ox = def.originX or (def.fw * 0.5)
   local oy = def.footY or 23
   local dx = math.floor((x + (entity.kbX or 0)) + 0.5)
   local dy = math.floor((y + (entity.kbY or 0)) + 0.5)
@@ -336,6 +376,7 @@ function Sprites.drawEntity(entity, x, y, opts)
   if not opts.noShadow then
     local sw = (def.fw * 0.28) * scale
     if def.layout == "horse" then sw = scale * 22
+    elseif def.layout == "lm" then sw = (def.bodyHalf or 14) * scale * 0.72
     elseif def.layout == "ew" then sw = scale * 16 end
     love.graphics.setColor(0, 0, 0, 0.30 * alpha)
     love.graphics.ellipse("fill", dx, dy, sw, sw * 0.32)
@@ -406,6 +447,8 @@ function Sprites.drawProjectile(p)
     img = Sprites.orb
   elseif p.symbol == "joker" then
     img = Sprites.star
+  elseif p.symbol == "bow" and Sprites.lmArrow then
+    img = Sprites.lmArrow
   end
   local x = math.floor(p.x + 0.5)
   local y = math.floor(p.y + 0.5)

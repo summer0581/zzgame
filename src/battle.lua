@@ -167,19 +167,33 @@ function Battle.unitAtPoint(px, py, maxDist)
   local best, bestD = nil, 1e9
   for _, u in ipairs(Battle.units) do
     if not u.removed and (u.alive or not Battle.running) then
-      local reach = maxDist
-      local lifts = { 0, 18 }
-      if u.symbol == "cavalry" then
-        -- The rider sits above the hoof anchor. Sample the horse and the rider.
-        reach = math.max(maxDist, 42)
-        lifts = { 0, 20, 44 }
-      end
-      local d = reach + 1
-      for _, lift in ipairs(lifts) do
-        d = math.min(d, U.dist(px, py, u.x, u.y - lift))
-      end
-      if d <= reach and d < bestD then
-        best, bestD = u, d
+      local kind = u.sprite or u.symbol
+      local def = Sprites.defs and Sprites.defs[kind]
+      if def and def.layout == "lm" then
+        -- Cover the whole sculpt and the weapon, not only the feet.
+        local scale = (u.visualScale or 1) * (def.drawScale or 1)
+        local half = math.max(18, (def.hitHalf or 16) * scale)
+        local above = ((def.footY or 0) - (def.topY or 0)) * scale + 12
+        local dx = math.abs(px - u.x)
+        local dy = u.y - py
+        if dx <= half and dy >= -12 and dy <= above and dx < bestD then
+          best, bestD = u, dx
+        end
+      else
+        local reach = maxDist
+        local lifts = { 0, 18 }
+        if u.symbol == "cavalry" then
+          -- The rider sits above the hoof anchor. Sample the horse and the rider.
+          reach = math.max(maxDist, 42)
+          lifts = { 0, 20, 44 }
+        end
+        local d = reach + 1
+        for _, lift in ipairs(lifts) do
+          d = math.min(d, U.dist(px, py, u.x, u.y - lift))
+        end
+        if d <= reach and d < bestD then
+          best, bestD = u, d
+        end
       end
     end
   end
