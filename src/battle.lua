@@ -272,9 +272,66 @@ function Battle.placeAt(record, x, y)
   return true, record
 end
 
+-- Keep standing soldiers far enough apart that their bodies do not stack.
+function Battle.roomGap()
+  return 112
+end
+
+function Battle.pointClear(x, y, ignore, gap)
+  if not Battle.inDeploy(x, y) then return false end
+  gap = gap or Battle.roomGap()
+  for _, u in ipairs(Battle.units) do
+    if u ~= ignore and not u.removed and U.dist(x, y, u.x, u.y) < gap then
+      return false
+    end
+  end
+  return true
+end
+
+function Battle.findRoom(x, y, ignore, gap)
+  gap = gap or Battle.roomGap()
+  x, y = Battle.clampTo(T.deploy, x, y, 20)
+  if Battle.pointClear(x, y, ignore, gap) then return x, y end
+  local bestX, bestY, bestScore
+  local d = T.deploy
+  for py = d.y + 36, d.y + d.h - 36, 28 do
+    for px = d.x + 28, d.x + d.w - 28, 28 do
+      if Battle.pointClear(px, py, ignore, gap) then
+        local dx, dy = px - x, py - y
+        local score = dx * dx + dy * dy * 0.45
+        if not bestScore or score < bestScore then
+          bestX, bestY, bestScore = px, py, score
+        end
+      end
+    end
+  end
+  return bestX, bestY
+end
+
+-- Preferred standing spots: ranged on the left, melee on the right,
+-- a few nearby ground lines so eight soldiers still have air between them.
+function Battle.spreadAnchor(u)
+  local d = T.deploy
+  local rows = { 0.56, 0.36, 0.76 }
+  local cols = (u and u.melee) and { 0.82, 0.50, 0.18 } or { 0.18, 0.50, 0.82 }
+  for _, xf in ipairs(cols) do
+    for _, yf in ipairs(rows) do
+      local x = d.x + d.w * xf
+      local y = d.y + d.h * yf
+      x, y = Battle.clampTo(d, x, y, 20)
+      if Battle.pointClear(x, y, nil, Battle.roomGap()) then
+        return x, y
+      end
+    end
+  end
+  local ax = d.x + d.w * ((u and u.melee) and 0.82 or 0.18)
+  local ay = d.y + d.h * 0.56
+  return Battle.findRoom(ax, ay, nil, Battle.roomGap())
+end
+
 function Battle.moveUnit(unit, x, y)
   if Battle.running or not unit or unit.removed then return false end
-  local nx, ny = findOpen(x, y, unit)
+  local nx, ny = Battle.findRoom(x, y, unit, Battle.roomGap())
   if not nx then return false, "这里太挤了" end
   unit.x, unit.y = nx, ny
   unit.homeX, unit.homeY = nx, ny

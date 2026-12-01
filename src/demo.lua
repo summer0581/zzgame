@@ -14,6 +14,7 @@ local Version = require "src.version"
 local UI      = require "src.ui"
 local Scale   = require "src.scale"
 local Sprites = require "src.sprites"
+local U       = require "src.utils"
 
 local Demo = {}
 Demo.enabled = false
@@ -98,6 +99,10 @@ function Demo.detect(argv)
     end
     if a == "--shots-v110" then
       Demo.shotsV110 = true
+      return true
+    end
+    if a == "--shots-v111" then
+      Demo.shotsV111 = true
       return true
     end
   end
@@ -250,6 +255,10 @@ function Demo.start()
     Demo.state = "v110_deploy"
     Demo.t = 0
     print("[demo] capturing v0.11.0 field and merge shots")
+  elseif Demo.shotsV111 then
+    Demo.state = "v111_full"
+    Demo.t = 0
+    print("[demo] capturing v0.11.1 full-field shots")
   elseif Demo.shotsV071 or Demo.shotsV072 then
     Demo.state = "v071_compare"
     Demo.t = 0
@@ -837,6 +846,82 @@ local function runSelftest()
     end
   end
 
+  Game.reset()
+  Game.gold = 4000
+  local spreadKinds = { "shield", "spear", "bow", "mage", "cavalry", "duelist", "joker", "bow" }
+  local spreadOk = true
+  for i, kind in ipairs(spreadKinds) do
+    local u = Game.recruit(kind, 1)[1]
+    if not Game.deployFresh(u) then
+      fail("spread deploy failed at " .. i)
+      spreadOk = false
+      break
+    end
+  end
+  if spreadOk then
+    if Battle.fieldCount() ~= #spreadKinds then
+      fail("expected " .. #spreadKinds .. " soldiers, got " .. tostring(Battle.fieldCount()))
+    else
+      local minD = 1e9
+      local meleeX, rangedX, meleeN, rangedN = 0, 0, 0, 0
+      local outside = false
+      for i, a in ipairs(Battle.units) do
+        if not Battle.inDeploy(a.x, a.y) then outside = true end
+        if a.melee then meleeX = meleeX + a.x meleeN = meleeN + 1
+        else rangedX = rangedX + a.x rangedN = rangedN + 1 end
+        for j = i + 1, #Battle.units do
+          local d = U.dist(a.x, a.y, Battle.units[j].x, Battle.units[j].y)
+          if d < minD then minD = d end
+        end
+      end
+      if outside then
+        fail("a soldier landed outside the deploy zone")
+      elseif minD < Battle.roomGap() - 1 then
+        fail("soldiers are stacked, min dist " .. string.format("%.1f", minD))
+      elseif rangedN > 0 and meleeN > 0 and (meleeX / meleeN) <= (rangedX / rangedN) then
+        fail("melee should stay ahead of ranged while spread out")
+      else
+        ok("八名士兵散开，间距 " .. string.format("%.0f", minD))
+      end
+    end
+    local mover, other = Battle.units[1], Battle.units[4]
+    if mover and other then
+      Battle.moveUnit(mover, other.x, other.y)
+      if U.dist(mover.x, mover.y, other.x, other.y) < Battle.roomGap() - 1 then
+        fail("dragging onto another soldier still stacks them")
+      else
+        ok("拖到别人身边时会让开，不会叠在一起")
+      end
+    end
+  end
+  local goldBefore = Game.gold
+  local phaseBefore = Game.phase
+  local blocked, blockWhy = Game.canSpin()
+  local started = Game.beginSpin()
+  if blocked or started or Game.gold ~= goldBefore or Game.phase ~= phaseBefore then
+    fail("full field must refuse a spin without spending gold, why=" .. tostring(blockWhy)
+      .. " gold " .. tostring(Game.gold) .. " phase " .. tostring(Game.phase))
+  else
+    ok("满员时不能转动，也不扣金币")
+  end
+  local crowd = {}
+  for _, u in ipairs(Battle.units) do crowd[#crowd + 1] = u end
+  Game.tryMerge(crowd[1], crowd[2], "level")
+  if Battle.fieldCount() ~= #spreadKinds - 1 then
+    fail("merge should free one spot, count=" .. tostring(Battle.fieldCount()))
+  elseif not Game.canSpin() then
+    fail("spin should resume after the count drops")
+  else
+    local spent = Game.gold
+    if not Game.beginSpin({ forcedGrid = Game.forcedWinGrid() }) then
+      fail("beginSpin should work below the cap")
+    elseif Game.gold >= spent or Game.phase ~= "spinning" then
+      fail("a normal spin should spend gold and start")
+    else
+      ok("合成后人数下降，可以再转")
+    end
+  end
+
   -- 5) Combat: free movement, front/back, range limit, win
   Game.reset()
   Game.bench = {}
@@ -993,10 +1078,10 @@ local function runSelftest()
     end
   end
 
-  if Version.string ~= "0.11.0" then
-    fail("version should be 0.11.0, got " .. tostring(Version.string))
+  if Version.string ~= "0.11.1" then
+    fail("version should be 0.11.1, got " .. tostring(Version.string))
   else
-    ok("version string is 0.11.0")
+    ok("version string is 0.11.1")
   end
 
   do
@@ -2517,8 +2602,67 @@ local function updateV110(dt)
   end
 end
 
+local function updateV111(dt)
+  Demo.t = Demo.t + dt
+  local s = Demo.state
+  if s == "v111_full" and Demo.t >= 0.05 then
+    Game.reset()
+    Game.gold = 2000
+    Game.bench = {}
+    Battle.resetRun()
+    UI.codexOpen = false
+    UI.coreDetailOpen = false
+    Game.classOffer = nil
+    Game.awakenOffer = nil
+    Game.mergeOffer = nil
+    Game.banners = {}
+    Game.floaters = {}
+    local kinds = { "bow", "mage", "joker", "shield", "spear", "cavalry", "duelist", "bow" }
+    for _, kind in ipairs(kinds) do
+      local u = Game.recruit(kind, 1)[1]
+      Game.deployFresh(u)
+    end
+    Battle.clearSelect()
+    Game.phase = "idle"
+    Game.message = "阵地已满，请先合成"
+    Demo.state = "v111_full_shot"
+    Demo.t = 0
+  elseif s == "v111_full_shot" and Demo.t >= 0.35 then
+    Demo.request("v111-full.png")
+    Demo.state = "v111_open"
+    Demo.t = 0
+  elseif s == "v111_open" and Demo.t >= 0.05 then
+    local a, b
+    for _, u in ipairs(Battle.units) do
+      if not a then a = u else b = u break end
+    end
+    Game.tryMerge(a, b, "level")
+    Game.classOffer = nil
+    Game.awakenOffer = nil
+    Game.banners = {}
+    Game.floaters = {}
+    Battle.clearSelect()
+    Game.phase = "idle"
+    Game.message = "合成后可以继续转动"
+    Demo.state = "v111_open_shot"
+    Demo.t = 0
+  elseif s == "v111_open_shot" and Demo.t >= 0.35 then
+    Demo.request("v111-open.png")
+    Demo.state = "v111_done"
+    Demo.t = 0
+  elseif s == "v111_done" and Demo.t >= 0.3 and not Demo.pending then
+    Demo.done = true
+    print("[demo] v0.11.1 shots done")
+    love.event.quit()
+  end
+end
+
 function Demo.update(dt)
   if not Demo.enabled or Demo.done then return end
+  if Demo.shotsV111 then
+    updateV111(dt)
+    return
+  end
   if Demo.shotsV110 then
     updateV110(dt)
     return

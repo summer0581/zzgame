@@ -415,9 +415,12 @@ function UI.drawRoles()
 end
 
 function UI.drawButtons()
-  local canSpin = Game.canSpin()
+  local canSpin, spinWhy = Game.canSpin()
   local cost = Game.currentCost()
   local sub = (Game.freeSpins > 0) and "免费转动" or (U.formatNum(cost) .. " 金币")
+  if not canSpin and spinWhy == "阵地已满，请先合成" then
+    sub = "请先合成"
+  end
   drawButton(T.spinBtn, "转  动", "spin", canSpin, sub)
   local canFight = Game.canFight()
   local fsub

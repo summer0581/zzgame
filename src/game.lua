@@ -127,6 +127,9 @@ end
 function Game.canSpin()
   if Game.mode ~= "recruit" then return false, "现在不能转动" end
   if Game.phase ~= "idle" then return false, "正在转动" end
+  if Battle.fieldCount() >= T.fieldCap then
+    return false, "阵地已满，请先合成"
+  end
   if Game.freeSpins > 0 then return true end
   if Game.spinIndex >= Game.maxSpins then return false, "本波转动已用完" end
   if Game.gold < Game.currentCost() then return false, "金币不足" end
@@ -353,9 +356,11 @@ function Game.deployFresh(u)
   if not u or Battle.running then return false, "现在不能上场" end
   if not Battle.canPlace() then return false, "阵地已满" end
   Game.removeFromBench(u)
-  local d = T.deploy
-  local x = d.x + d.w * ((u.melee and 0.72) or 0.28)
-  local y = d.y + d.h * 0.55
+  local x, y = Battle.spreadAnchor(u)
+  if not x then
+    Game.bench[#Game.bench + 1] = u
+    return false, "这里太挤了"
+  end
   local ok, err = Battle.placeAt(u, x, y)
   if not ok then
     Game.bench[#Game.bench + 1] = u
