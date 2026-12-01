@@ -164,13 +164,21 @@ end
 
 function Battle.unitAtPoint(px, py, maxDist)
   maxDist = maxDist or 32
-  local best, bestD = nil, maxDist
+  local best, bestD = nil, 1e9
   for _, u in ipairs(Battle.units) do
     if not u.removed and (u.alive or not Battle.running) then
-      local d = U.dist(px, py, u.x, u.y - 18)
-      local d2 = U.dist(px, py, u.x, u.y)
-      d = math.min(d, d2)
-      if d <= bestD then
+      local reach = maxDist
+      local lifts = { 0, 18 }
+      if u.symbol == "cavalry" then
+        -- The rider sits above the hoof anchor. Sample the horse and the rider.
+        reach = math.max(maxDist, 42)
+        lifts = { 0, 20, 44 }
+      end
+      local d = reach + 1
+      for _, lift in ipairs(lifts) do
+        d = math.min(d, U.dist(px, py, u.x, u.y - lift))
+      end
+      if d <= reach and d < bestD then
         best, bestD = u, d
       end
     end

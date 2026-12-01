@@ -105,53 +105,198 @@ def recolor(frame, mode):
     return out
 
 
-def draw_lance(dr, long=False):
-    # Forward of the rider, above the neck, so the official head stays visible.
-    x0, y0 = 40, 22
-    reach = 16 if long else 12
-    x1, y1 = x0 + reach, y0 - 5
-    dr.line([(x0, y0), (x1, y1)], fill=K, width=3)
-    dr.line([(x0, y0), (x1, y1)], fill=WOOD, width=1)
-    dr.polygon([(x1 + 3, y1 - 1), (x1 - 1, y1 - 3), (x1 - 1, y1 + 2)], fill=STEEL, outline=K)
+WOOD_HI = (176, 118, 62, 255)
+STEEL_HI = (236, 238, 242, 255)
+GOLD_D = (150, 96, 28, 255)
+
+# Grip, tip, and banner-pole top, per packed frame.
+# 0-2 idle, 3-5 run, 6-9 raise (lift, high, thrust, follow), 10-11 hurt.
+# Death frames keep the official rider and get no extra weapon.
+POSES = {
+    0: ((36, 32), (58, 27), (25, 14)),
+    1: ((36, 31), (58, 26), (25, 13)),
+    2: ((37, 32), (59, 27), (26, 14)),
+    3: ((37, 31), (60, 26), (26, 13)),
+    4: ((38, 32), (60, 27), (27, 14)),
+    5: ((37, 30), (59, 25), (26, 12)),
+    6: ((33, 32), (46, 16), (22, 16)),
+    7: ((29, 31), (36, 11), (20, 14)),
+    8: ((26, 29), (61, 20), (19, 13)),
+    9: ((28, 31), (62, 25), (21, 15)),
+    10: ((34, 33), (50, 30), (24, 17)),
+    11: ((33, 34), (48, 31), (23, 18)),
+}
 
 
-def draw_hammer(dr, huge=False):
-    x0, y0 = 38, 24
-    reach = 12 if huge else 9
-    x1 = x0 + reach
-    dr.line([(x0, y0), (x1, y0 - 2)], fill=K, width=3)
-    dr.line([(x0, y0), (x1, y0 - 2)], fill=WOOD_D, width=1)
-    hw, hh = (11, 9) if huge else (8, 7)
-    dr.rectangle((x1, y0 - hh, x1 + hw, y0 - 2 + 2), fill=STEEL_D, outline=K)
-    dr.rectangle((x1 + 2, y0 - hh + 2, x1 + hw - 2, y0 - 3), fill=STEEL)
+def stamp(px, x, y, color):
+    x, y = int(x), int(y)
+    if color and 0 <= x < CELL and 0 <= y < CELL:
+        px[x, y] = color
 
 
-def draw_banner(dr, color=RED):
-    x, top = 30, 6
-    dr.line([(x, top), (x, top + 18)], fill=K, width=2)
-    dr.line([(x, top), (x, top + 18)], fill=WOOD, width=1)
-    dr.polygon([(x, top + 1), (x + 10, top + 5), (x, top + 9)], fill=color, outline=K)
+def paint_local(px, origin, ux, uy, spec):
+    pxu, pyu = -uy, ux
+    ox, oy = origin
+    for lx, ly, col in spec:
+        stamp(px, round(ox + ux * lx + pxu * ly), round(oy + uy * lx + pyu * ly), col)
 
 
-def decorate(frame, gear):
-    if not gear:
+def direction(grip, tip):
+    dx, dy = tip[0] - grip[0], tip[1] - grip[1]
+    length = (dx * dx + dy * dy) ** 0.5
+    if length < 1:
+        return 1.0, 0.0, 1.0
+    return dx / length, dy / length, length
+
+
+def lance_pixels(length, kind):
+    """kind: plain, long, barbed. Local +x runs from the hand toward the point."""
+    pix = []
+    head = 8 if kind == "barbed" else 7
+    shaft = max(4, int(length) - head)
+    thick = (-1, 0, 1, 2) if kind == "barbed" else (-1, 0, 1)
+    for i in range(shaft):
+        for ly in thick:
+            edge = ly in (thick[0], thick[-1])
+            if kind == "long" and i in (3, 4) and not edge:
+                col = GOLD if i == 3 else GOLD_D
+            elif edge:
+                col = K
+            elif ly == thick[1]:
+                col = WOOD_HI
+            else:
+                col = WOOD_D if i % 4 == 0 else WOOD
+            pix.append((i, ly, col))
+    tip = shaft + head - 1
+    wings = 3 if kind == "barbed" else 2
+    for n, ly_span, col in (
+        (0, (0,), STEEL_HI),
+        (1, (-1, 0, 1), STEEL_HI),
+        (2, (-2, -1, 0, 1, 2), STEEL),
+        (3, tuple(range(-wings, wings + 1)), STEEL),
+        (4, (-2, -1, 0, 1, 2), STEEL_D),
+        (5, (-1, 0, 1), STEEL_D),
+    ):
+        for ly in ly_span:
+            pix.append((tip - n, ly, col))
+    for ly in range(-wings - 1, wings + 2):
+        pix.append((tip - 3, ly, K))
+    pix.append((tip + 1, 0, K))
+    if kind == "barbed":
+        for ly, back in ((-3, 2), (3, 2), (-3, 3), (3, 3)):
+            pix.append((tip - 3 - back, ly, STEEL_D if back == 2 else K))
+    if kind == "long":
+        # A short pennon under the head.
+        for i, col in ((tip - 2, RED), (tip - 1, RED), (tip - 2, RED_D)):
+            pix.append((i, 3, col))
+        pix.append((tip - 3, 3, K))
+        pix.append((tip - 1, 4, RED_D))
+    return pix
+
+
+def hammer_pixels(length, huge):
+    pix = []
+    haft = max(5, int(length) - (5 if huge else 4))
+    for i in range(haft):
+        pix.append((i, -1, K))
+        pix.append((i, 2, K))
+        pix.append((i, 0, WOOD))
+        pix.append((i, 1, WOOD_HI if i % 3 else WOOD_D))
+    half = 6 if huge else 4
+    face = 4 if huge else 3
+    for ly in range(-half - 1, half + 2):
+        for t in range(-1, face + 2):
+            pix.append((haft + t, ly, K))
+    for ly in range(-half, half + 1):
+        for t in range(face + 1):
+            if huge and ly in (-half, -1, half):
+                col = STEEL_D
+            elif ly < 0:
+                col = STEEL_HI
+            elif ly > half - 2:
+                col = STEEL_D
+            else:
+                col = STEEL
+            pix.append((haft + t, ly, col))
+    # Peen on the back of the head, opposite the striking face.
+    pix.append((haft - 2, 0, STEEL))
+    pix.append((haft - 2, 1, STEEL_D))
+    pix.append((haft - 3, 0, K))
+    pix.append((haft - 3, 1, K))
+    if huge:
+        for ly in (-half + 1, 0, half - 1):
+            pix.append((haft + face, ly, STEEL_HI))
+            pix.append((haft, ly, STEEL_D))
+    return pix
+
+
+def draw_along(px, grip, tip, pixels):
+    ux, uy, _ = direction(grip, tip)
+    paint_local(px, grip, ux, uy, pixels)
+
+
+def draw_banner(px, top, color):
+    x, y = top
+    cloth = color
+    fold = tuple(max(0, c - 55) if i < 3 else c for i, c in enumerate(color))
+    light = tuple(min(255, c + 36) if i < 3 else c for i, c in enumerate(color))
+    for i in range(17):
+        stamp(px, x, y + i, WOOD_D if i % 4 == 0 else WOOD)
+        stamp(px, x + 1, y + i, K)
+    stamp(px, x, y - 1, GOLD)
+    stamp(px, x + 1, y - 1, GOLD_D)
+    # Cloth flies backward (left on an east-facing frame).
+    # Forked fly so the cloth does not read as a sign board.
+    for dy in range(12):
+        width = 11
+        if dy < 2:
+            width = 8 + dy
+        elif dy >= 9:
+            width = 12 - dy
+        if 4 <= dy <= 7:
+            width = 12
+        for dx in range(1, width + 1):
+            edge = dx == width or dy in (0, 11)
+            if edge:
+                col = K
+            elif dx <= 3:
+                col = fold
+            elif dy in (5, 6):
+                col = fold
+            elif dy < 3:
+                col = light
+            else:
+                col = cloth
+            stamp(px, x - dx, y + dy, col)
+
+
+def decorate(frame, gear, index):
+    if not gear or index not in POSES:
         return frame
     out = frame.copy()
-    dr = ImageDraw.Draw(out)
+    px = out.load()
+    grip, tip, pole = POSES[index]
     kind = gear.get("weapon")
     if kind == "lance":
-        draw_lance(dr, long=False)
+        draw_along(px, grip, tip, lance_pixels(direction(grip, tip)[2], "plain"))
     elif kind == "lance_long":
-        draw_lance(dr, long=True)
+        # Push the point a little farther than the shared pose.
+        ux, uy, _ = direction(grip, tip)
+        far = (tip[0] + ux * 4, tip[1] + uy * 4)
+        draw_along(px, grip, far, lance_pixels(direction(grip, far)[2], "long"))
+    elif kind == "lance_barbed":
+        draw_along(px, grip, tip, lance_pixels(direction(grip, tip)[2], "barbed"))
     elif kind == "hammer":
-        draw_hammer(dr, huge=False)
+        draw_along(px, grip, tip, hammer_pixels(direction(grip, tip)[2], False))
     elif kind == "hammer_huge":
-        draw_hammer(dr, huge=True)
+        ux, uy, _ = direction(grip, tip)
+        far = (tip[0] + ux * 2, tip[1] + uy * 2)
+        draw_along(px, grip, far, hammer_pixels(direction(grip, far)[2], True))
     if gear.get("banner"):
-        draw_banner(dr, gear.get("banner_color", RED))
+        draw_banner(px, pole, gear.get("banner_color", RED))
     if gear.get("plume"):
-        dr.line([(34, 14), (38, 6)], fill=K, width=2)
-        dr.line([(34, 14), (38, 6)], fill=RED, width=1)
+        for i, col in enumerate((K, RED_D, RED, RED)):
+            stamp(px, 36 + (i > 1), 16 - i, col)
     return out
 
 
@@ -159,13 +304,13 @@ STYLES = [
     # Horse I: base cavalry and the lance line.
     dict(id="cavalry", atlas="I", recolor="keep"),
     dict(id="cavalry_crimson", atlas="I", recolor="crimson_rider", gear=dict(plume=True)),
-    dict(id="vanguard", atlas="I", recolor="keep", gear=dict(weapon="lance_long")),
+    dict(id="vanguard", atlas="I", recolor="keep", gear=dict(weapon="lance")),
     dict(id="captain", atlas="I", recolor="keep", gear=dict(weapon="lance_long", banner=True, banner_color=RED)),
-    dict(id="breakcav", atlas="I", recolor="dark", gear=dict(weapon="lance_long")),
+    dict(id="breakcav", atlas="I", recolor="dark", gear=dict(weapon="lance_barbed")),
     # Horse II: the heavier mount, hammer line.
     dict(id="hammer", atlas="II", recolor="grey", gear=dict(weapon="hammer")),
     dict(id="siege", atlas="II", recolor="dark", gear=dict(weapon="hammer_huge")),
-    dict(id="bannercav", atlas="II", recolor="pale", gear=dict(weapon="hammer", banner=True, banner_color=GOLD)),
+    dict(id="bannercav", atlas="II", recolor="pale", gear=dict(banner=True, banner_color=GOLD)),
 ]
 
 FILES = {
@@ -184,7 +329,7 @@ def build(style, atlases):
     atlas = atlases[style["atlas"]]
     sheet = Image.new("RGBA", (CELL * len(ORDER), CELL * 2), (0, 0, 0, 0))
     for i, (row, col) in enumerate(ORDER):
-        fr = decorate(recolor(cell(atlas, row, col), style["recolor"]), style.get("gear"))
+        fr = decorate(recolor(cell(atlas, row, col), style["recolor"]), style.get("gear"), i)
         sheet.paste(fr, (i * CELL, 0))
         sheet.paste(ImageOps.mirror(fr), (i * CELL, CELL))
     return sheet

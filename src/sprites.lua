@@ -45,14 +45,14 @@ local DEFS = {
   spear   = { file = "assets/characters/warrior_red.png",     attack = "sword", facing = "E", footY = 23 },
   bow     = { file = "assets/characters/archer_green.png",    attack = "bow",   facing = "E", footY = 23 },
   mage    = { file = "assets/characters/mage_red.png",        attack = "staff", facing = "E", footY = 23 },
-  cavalry = { file = "assets/characters/cavalry.png",         attack = "sword", facing = "E", footY = 63, topY = 8, fw = 64, fh = 64, layout = "horse", drawScale = 3, portrait = { 32, 40, 58, 52 } },
+  cavalry = { file = "assets/characters/cavalry.png",         attack = "sword", facing = "E", footY = 63, topY = 6, fw = 64, fh = 64, layout = "horse", drawScale = 2, portrait = { 32, 40, 58, 52 } },
   duelist = { file = "assets/characters/warrior_blue.png",    attack = "sword", facing = "E", footY = 23 },
   joker   = { file = "assets/characters/jester.png",          attack = "throw", facing = "E", footY = 23 },
   shield_c  = { file = "assets/characters/soldier_yellow.png",    attack = "sword", facing = "E", footY = 23 },
   spear_c   = { file = "assets/characters/human_soldier_red.png", attack = "sword", facing = "E", footY = 23 },
   bow_c     = { file = "assets/characters/archer_purple.png",     attack = "bow",   facing = "E", footY = 23 },
   mage_c    = { file = "assets/characters/mage_cyan.png",         attack = "staff", facing = "E", footY = 23 },
-  cavalry_c = { file = "assets/characters/cavalry_crimson.png",   attack = "sword", facing = "E", footY = 63, topY = 8, fw = 64, fh = 64, layout = "horse", drawScale = 3, portrait = { 32, 40, 58, 52 } },
+  cavalry_c = { file = "assets/characters/cavalry_crimson.png",   attack = "sword", facing = "E", footY = 63, topY = 6, fw = 64, fh = 64, layout = "horse", drawScale = 2, portrait = { 32, 40, 58, 52 } },
   duelist_c = { file = "assets/characters/warrior_silver.png",    attack = "sword", facing = "E", footY = 23 },
   joker_c   = { file = "assets/characters/jester_violet.png",     attack = "throw", facing = "E", footY = 23 },
   creep   = { file = "assets/characters/slime.png",           attack = "attack", facing = "W", footY = 20, layout = "slime" },
@@ -95,11 +95,11 @@ local function addPromotionSprites()
       attack = c.attack or "sword",
       facing = "E",
       footY = cav and 63 or 35,
-      topY = cav and 8 or nil,
+      topY = cav and 6 or nil,
       fw = cav and 64 or 56,
       fh = cav and 64 or 48,
       layout = cav and "horse" or nil,
-      drawScale = cav and 3 or nil,
+      drawScale = cav and 2 or nil,
       portrait = cav and { 32, 40, 58, 52 } or { 28, 16, 22, 22 },
     }
   end
@@ -335,7 +335,7 @@ function Sprites.drawEntity(entity, x, y, opts)
 
   if not opts.noShadow then
     local sw = (def.fw * 0.28) * scale
-    if def.layout == "horse" then sw = scale * 18
+    if def.layout == "horse" then sw = scale * 22
     elseif def.layout == "ew" then sw = scale * 16 end
     love.graphics.setColor(0, 0, 0, 0.30 * alpha)
     love.graphics.ellipse("fill", dx, dy, sw, sw * 0.32)

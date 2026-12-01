@@ -79,6 +79,10 @@ function Demo.detect(argv)
       Demo.shotsV071 = true
       return true
     end
+    if a == "--shots-v072" then
+      Demo.shotsV072 = true
+      return true
+    end
   end
   return false
 end
@@ -213,10 +217,10 @@ function Demo.start()
     Demo.state = "v070_compare"
     Demo.t = 0
     print("[demo] capturing v0.7.0 shots")
-  elseif Demo.shotsV071 then
+  elseif Demo.shotsV071 or Demo.shotsV072 then
     Demo.state = "v071_compare"
     Demo.t = 0
-    print("[demo] capturing v0.7.1 horse shots")
+    print("[demo] capturing horse shots")
   elseif Demo.fullscreenShot then
     Demo.state = "fullscreen_shot"
     seedRecruit()
@@ -834,10 +838,10 @@ local function runSelftest()
     end
   end
 
-  if Version.string ~= "0.7.1" then
-    fail("version should be 0.7.1, got " .. tostring(Version.string))
+  if Version.string ~= "0.7.2" then
+    fail("version should be 0.7.2, got " .. tostring(Version.string))
   else
-    ok("version string is 0.7.1")
+    ok("version string is 0.7.2")
   end
 
   do
@@ -1761,13 +1765,14 @@ end
 
 local function updateV071(dt)
   Demo.t = Demo.t + dt
+  local shot = Demo.shotsV072 and "v072" or "v071"
   local s = Demo.state
   if s == "v071_compare" and Demo.t >= 0.05 then
     setupV071Compare()
     Demo.state = "v071_compare_shot"
     Demo.t = 0
   elseif s == "v071_compare_shot" and Demo.t >= 0.25 then
-    Demo.request("v071-compare.png")
+    Demo.request(shot .. "-compare.png")
     Demo.state = "v071_class6"
     Demo.t = 0
   elseif s == "v071_class6" and Demo.t >= 0.1 then
@@ -1775,7 +1780,7 @@ local function updateV071(dt)
     Demo.state = "v071_class6_shot"
     Demo.t = 0
   elseif s == "v071_class6_shot" and Demo.t >= 0.25 then
-    Demo.request("v071-class6.png")
+    Demo.request(shot .. "-class6.png")
     Demo.state = "v071_class14"
     Demo.t = 0
   elseif s == "v071_class14" and Demo.t >= 0.1 then
@@ -1783,7 +1788,7 @@ local function updateV071(dt)
     Demo.state = "v071_class14_shot"
     Demo.t = 0
   elseif s == "v071_class14_shot" and Demo.t >= 0.25 then
-    Demo.request("v071-class14.png")
+    Demo.request(shot .. "-class14.png")
     Demo.state = "v071_anims"
     Demo.t = 0
   elseif s == "v071_anims" and Demo.t >= 0.1 then
@@ -1793,7 +1798,7 @@ local function updateV071(dt)
   elseif s == "v071_anims_shot" then
     holdV071Anims()
     if Demo.t >= 0.05 then
-      Demo.request("v071-anims.png")
+      Demo.request(shot .. "-anims.png")
       Demo.state = "v071_panel"
       Demo.t = 0
     end
@@ -1802,7 +1807,7 @@ local function updateV071(dt)
     Demo.state = "v071_panel_shot"
     Demo.t = 0
   elseif s == "v071_panel_shot" and Demo.t >= 0.25 then
-    Demo.request("v071-portrait.png")
+    Demo.request(shot .. "-portrait.png")
     Demo.state = "v071_codex"
     Demo.t = 0
   elseif s == "v071_codex" and Demo.t >= 0.1 then
@@ -1810,7 +1815,7 @@ local function updateV071(dt)
     Demo.state = "v071_codex_shot"
     Demo.t = 0
   elseif s == "v071_codex_shot" and Demo.t >= 0.25 then
-    Demo.request("v071-codex.png")
+    Demo.request(shot .. "-codex.png")
     Demo.state = "v071_done"
     Demo.t = 0
   elseif s == "v071_done" and Demo.t >= 0.3 and not Demo.pending then
@@ -1822,7 +1827,7 @@ end
 
 function Demo.update(dt)
   if not Demo.enabled or Demo.done then return end
-  if Demo.shotsV071 then
+  if Demo.shotsV071 or Demo.shotsV072 then
     updateV071(dt)
     return
   end
