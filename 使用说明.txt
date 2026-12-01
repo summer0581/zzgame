@@ -1,4 +1,4 @@
-转运试作 — 老虎机守塔  （版本 0.7.0）
+转运试作 — 老虎机守塔  （版本 0.7.1）
 
 第一次安装：把压缩包解压到一个固定文件夹，双击 Slot.exe 即可游玩，无需另行安装 LÖVE。
 请把同目录中的 DLL、slot.love、version.txt 和 license.txt 一起保留。如果文件夹里还有 restart-helper.vbs，可以留着，但已经不再使用。
@@ -22,4 +22,4 @@
 - Esc：退出。
 
 本程序使用 LÖVE 11.5 引擎。引擎许可证见 license.txt。
-像素角色与地形来自 Shade 的 Puny Characters / Puny World（CC0）。
+像素角色与地形来自 Shade 的 Puny Characters / Puny World（CC0）。骑兵坐骑来自 Admurin 的 Pixel Character - Rider（https://admurin.itch.io/pixel-character-horse-rider）。

@@ -42,8 +42,18 @@
 
 - `characters/jester.png`：在 Human Worker Cyan 上重着色，并加绘三叉小丑帽，用作「小丑」。
 - `characters/jester_violet.png`：在小丑图上改为深紫与金饰，用作转职「命运愚者」。
-- `characters/cavalry.png`：在 Human Soldier Cyan 上改为金色盔甲，再绘制同画风的侧向马匹（头、颈、鬃、尾、关节和蹄），用作「骑兵」。原包没有现成的骑马图。坐骑曾重绘过，以免被看成一张带腿的桌子。
-- `characters/cavalry_crimson.png`：在骑兵图上将骑手改为绯红盔甲（坐骑保持棕色），用作转职「开路先锋」。
+- 步兵、弓手、法师、决斗者、小丑和敌军仍用上面的 Puny 角色。骑兵不再使用早先那套手绘小马。
+
+## Pixel Character - Rider（骑兵坐骑）
+
+- 作者：Admurin
+- 作品名：Pixel Character - Rider
+- 下载页：https://admurin.itch.io/pixel-character-horse-rider
+- 许可（itch 页面，包内没有单独的 LICENSE 文件）：可用于个人或商业游戏项目，可以修改；不得把素材单独转售或再分发；署名不是必须的，但欢迎；不得用于 NFT，也不得用于训练 AI。
+- 本仓库只放游戏实际加载的合成精灵表（完整 64×64 帧，加上职业用的换色、长枪、重锤或小旗）。原始 PixelHorse 压缩包和图集目录没有提交。
+- Horse Rider I 用于基础骑兵和长枪线（开路先锋、冲阵统领、枪骑破阵）。
+- Horse Rider II 用于重骑线（重锤骑、破城重骑、战旗骑）。
+- 朝向敌人的一面是官方帧。另一面是整帧镜像，避免把鞍和马拆开再拼。
 - `characters/warrior_silver.png`：在 Warrior Blue 上改为银白盔甲与金色角饰，用作转职「剑圣」。
 - `terrain/keep.png`：用 Puny World 的城墙、屋顶与拱门瓦片拼成的基地塔，并加了一面小旗与窗。
 - `projectiles/*.png`：箭头、法球、火花等小像素弹道与受击星花，按同一套描边和配色手绘。

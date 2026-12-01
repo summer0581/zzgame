@@ -26,6 +26,7 @@ local WINDOWED_FLAGS = {
   ["--demo-screenshots"] = true,
   ["--shots-v060"] = true,
   ["--shots-v070"] = true,
+  ["--shots-v071"] = true,
 }
 
 function Scale.shouldStartFullscreen(args)

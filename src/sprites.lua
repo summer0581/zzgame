@@ -21,6 +21,16 @@ local ANIMS = {
   death = { cols = {21, 22, 23},       fps = 7,   loop = false },
 }
 
+-- Admurin Horse Rider, packed as full 64x64 cells.
+-- East row is the official frame. West row is a mirror of that whole frame.
+local HORSE_ANIMS = {
+  idle  = { cols = {0, 1, 2},       fps = 4,  loop = true },
+  walk  = { cols = {3, 4, 5},       fps = 8,  loop = true },
+  sword = { cols = {6, 7, 8, 9},    fps = 9,  loop = false, strike = 2 },
+  hurt  = { cols = {10, 11},        fps = 8,  loop = false },
+  death = { cols = {12, 13, 14},    fps = 6,  loop = false },
+}
+
 local SLIME_ANIMS = {
   idle   = { cols = {0, 7},                 fps = 3.2, loop = true },
   walk   = { cols = {1, 2, 3, 4, 5},        fps = 8,   loop = true },
@@ -35,14 +45,14 @@ local DEFS = {
   spear   = { file = "assets/characters/warrior_red.png",     attack = "sword", facing = "E", footY = 23 },
   bow     = { file = "assets/characters/archer_green.png",    attack = "bow",   facing = "E", footY = 23 },
   mage    = { file = "assets/characters/mage_red.png",        attack = "staff", facing = "E", footY = 23 },
-  cavalry = { file = "assets/characters/cavalry.png",         attack = "sword", facing = "E", footY = 31, topY = 3, fw = 48, fh = 32, layout = "ew", portrait = { 28, 16, 30, 24 } },
+  cavalry = { file = "assets/characters/cavalry.png",         attack = "sword", facing = "E", footY = 63, topY = 8, fw = 64, fh = 64, layout = "horse", drawScale = 3, portrait = { 32, 40, 58, 52 } },
   duelist = { file = "assets/characters/warrior_blue.png",    attack = "sword", facing = "E", footY = 23 },
   joker   = { file = "assets/characters/jester.png",          attack = "throw", facing = "E", footY = 23 },
   shield_c  = { file = "assets/characters/soldier_yellow.png",    attack = "sword", facing = "E", footY = 23 },
   spear_c   = { file = "assets/characters/human_soldier_red.png", attack = "sword", facing = "E", footY = 23 },
   bow_c     = { file = "assets/characters/archer_purple.png",     attack = "bow",   facing = "E", footY = 23 },
   mage_c    = { file = "assets/characters/mage_cyan.png",         attack = "staff", facing = "E", footY = 23 },
-  cavalry_c = { file = "assets/characters/cavalry_crimson.png",   attack = "sword", facing = "E", footY = 31, topY = 3, fw = 48, fh = 32, layout = "ew", portrait = { 28, 16, 30, 24 } },
+  cavalry_c = { file = "assets/characters/cavalry_crimson.png",   attack = "sword", facing = "E", footY = 63, topY = 8, fw = 64, fh = 64, layout = "horse", drawScale = 3, portrait = { 32, 40, 58, 52 } },
   duelist_c = { file = "assets/characters/warrior_silver.png",    attack = "sword", facing = "E", footY = 23 },
   joker_c   = { file = "assets/characters/jester_violet.png",     attack = "throw", facing = "E", footY = 23 },
   creep   = { file = "assets/characters/slime.png",           attack = "attack", facing = "W", footY = 20, layout = "slime" },
@@ -84,12 +94,13 @@ local function addPromotionSprites()
       file = "assets/characters/cls_" .. c.id .. ".png",
       attack = c.attack or "sword",
       facing = "E",
-      footY = cav and 47 or 35,
-      topY = cav and (c.topY or 18) or nil,
-      fw = cav and 80 or 56,
-      fh = cav and 56 or 48,
-      layout = cav and "ew" or nil,
-      portrait = cav and { 36, 30, 34, 26 } or { 28, 16, 22, 22 },
+      footY = cav and 63 or 35,
+      topY = cav and 8 or nil,
+      fw = cav and 64 or 56,
+      fh = cav and 64 or 48,
+      layout = cav and "horse" or nil,
+      drawScale = cav and 3 or nil,
+      portrait = cav and { 32, 40, 58, 52 } or { 28, 16, 22, 22 },
     }
   end
   DEFS.miniboss = {
@@ -122,6 +133,11 @@ function Sprites.load()
       def.quads = makeQuads(def.img, def.fw, def.fh, cols, 1)
       def.rows = 1
       def.anims = SLIME_ANIMS
+    elseif def.layout == "horse" then
+      local cols = math.floor(def.img:getWidth() / def.fw)
+      def.quads = makeQuads(def.img, def.fw, def.fh, cols, 2)
+      def.rows = 2
+      def.anims = HORSE_ANIMS
     elseif def.layout == "ew" then
       def.quads = makeQuads(def.img, def.fw, def.fh, 24, 2)
       def.rows = 2
@@ -265,7 +281,7 @@ local function dirRow(def, facing)
   if def.layout == "slime" then
     return 0
   end
-  if def.layout == "ew" then
+  if def.layout == "ew" or def.layout == "horse" then
     if facing == "W" or facing == "NW" or facing == "SW" then
       return 1
     end
@@ -305,7 +321,7 @@ function Sprites.drawEntity(entity, x, y, opts)
   local def, quad = currentQuad(kind, anim, entity.animT or 0, facing)
   if not quad then return end
 
-  local scale = opts.scale or ((entity.visualScale or 1) * SCALE)
+  local scale = opts.scale or ((entity.visualScale or 1) * (def.drawScale or SCALE))
   local ox = def.fw * 0.5
   local oy = def.footY or 23
   local dx = math.floor((x + (entity.kbX or 0)) + 0.5)
@@ -319,7 +335,8 @@ function Sprites.drawEntity(entity, x, y, opts)
 
   if not opts.noShadow then
     local sw = (def.fw * 0.28) * scale
-    if def.layout == "ew" then sw = scale * 16 end
+    if def.layout == "horse" then sw = scale * 18
+    elseif def.layout == "ew" then sw = scale * 16 end
     love.graphics.setColor(0, 0, 0, 0.30 * alpha)
     love.graphics.ellipse("fill", dx, dy, sw, sw * 0.32)
   end
@@ -358,7 +375,7 @@ end
 function Sprites.spriteTop(entity, x, y)
   local kind = entity.sprite or entity.symbol or entity.kind
   local def = defFor(kind)
-  local scale = (entity.visualScale or 1) * SCALE
+  local scale = (entity.visualScale or 1) * (def.drawScale or SCALE)
   -- topY is the first pixel of the art. Without it, the bar assumes the
   -- frame is full, which floats the bar above a smaller horse.
   local foot = def.footY or 23

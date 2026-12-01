@@ -75,6 +75,10 @@ function Demo.detect(argv)
       Demo.shotsV070 = true
       return true
     end
+    if a == "--shots-v071" then
+      Demo.shotsV071 = true
+      return true
+    end
   end
   return false
 end
@@ -209,6 +213,10 @@ function Demo.start()
     Demo.state = "v070_compare"
     Demo.t = 0
     print("[demo] capturing v0.7.0 shots")
+  elseif Demo.shotsV071 then
+    Demo.state = "v071_compare"
+    Demo.t = 0
+    print("[demo] capturing v0.7.1 horse shots")
   elseif Demo.fullscreenShot then
     Demo.state = "fullscreen_shot"
     seedRecruit()
@@ -826,10 +834,10 @@ local function runSelftest()
     end
   end
 
-  if Version.string ~= "0.7.0" then
-    fail("version should be 0.7.0, got " .. tostring(Version.string))
+  if Version.string ~= "0.7.1" then
+    fail("version should be 0.7.1, got " .. tostring(Version.string))
   else
-    ok("version string is 0.7.0")
+    ok("version string is 0.7.1")
   end
 
   do
@@ -1662,8 +1670,162 @@ local function updateV070(dt)
   end
 end
 
+local function pose(unit, anim, facing, t)
+  unit.anim = anim
+  unit.animT = t or 0
+  unit.facing = facing or "E"
+  unit.animDone = false
+end
+
+local function setupV071Compare()
+  Game.reset()
+  Game.bench = {}
+  Battle.resetRun()
+  UI.codexOpen = false
+  Game.classOffer = nil
+  Game.awakenOffer = nil
+  putOnField("shield", { level = 1 }, fieldSpot(0.34, 0.42))
+  putOnField("spear", { level = 1 }, fieldSpot(0.34, 0.72))
+  putOnField("cavalry", { level = 1 }, fieldSpot(0.68, 0.52))
+  Battle.clearSelect()
+  Game.message = "1 级骑兵和盾兵"
+end
+
+local function setupV071Class6()
+  Game.reset()
+  Game.bench = {}
+  Battle.resetRun()
+  UI.codexOpen = false
+  putOnField("shield", { level = 1 }, fieldSpot(0.22, 0.62))
+  putOnField("cavalry", { level = 6, classId = "vanguard" }, fieldSpot(0.42, 0.38))
+  putOnField("cavalry", { level = 6, classId = "hammer" }, fieldSpot(0.78, 0.72))
+  Battle.clearSelect()
+  Game.message = "6 级开路先锋和重锤骑"
+end
+
+local function setupV071Class14()
+  Game.reset()
+  Game.bench = {}
+  Battle.resetRun()
+  UI.codexOpen = false
+  putOnField("cavalry", { level = 14, classId = "bannercav", classTier = 2 }, fieldSpot(0.32, 0.40))
+  putOnField("cavalry", { level = 14, classId = "siege", classTier = 2 }, fieldSpot(0.74, 0.74))
+  Battle.clearSelect()
+  Game.message = "14 级战旗骑和破城重骑"
+end
+
+local function setupV071Anims()
+  Game.reset()
+  Game.bench = {}
+  Battle.resetRun()
+  UI.codexOpen = false
+  Demo.horses = {
+    putOnField("cavalry", { level = 1 }, fieldSpot(0.24, 0.32)),
+    putOnField("cavalry", { level = 1 }, fieldSpot(0.24, 0.78)),
+    putOnField("cavalry", { level = 6, classId = "vanguard" }, fieldSpot(0.72, 0.32)),
+    putOnField("cavalry", { level = 6, classId = "hammer" }, fieldSpot(0.72, 0.78)),
+  }
+  Battle.clearSelect()
+  Game.message = "行走和扬蹄，左右都是整匹马"
+end
+
+local function holdV071Anims()
+  local h = Demo.horses
+  if not h then return end
+  pose(h[1], "walk", "E", 0.12)
+  pose(h[2], "walk", "W", 0.28)
+  pose(h[3], "sword", "E", 0.26)
+  pose(h[4], "sword", "W", 0.26)
+end
+
+local function setupV071Panel()
+  Game.reset()
+  Game.bench = {}
+  Battle.resetRun()
+  UI.codexOpen = false
+  local u = putOnField("cavalry", {
+    level = 6, classId = "vanguard",
+    imprint = { id = "cavalry", level = 1 },
+  }, fieldSpot(0.30, 0.5))
+  Battle.select(u)
+  Game.message = "属性头像是马上的骑手"
+end
+
+local function setupV071Codex()
+  Game.reset()
+  Game.bench = {}
+  Battle.resetRun()
+  UI.codexOpen = true
+  Battle.clearSelect()
+end
+
+local function updateV071(dt)
+  Demo.t = Demo.t + dt
+  local s = Demo.state
+  if s == "v071_compare" and Demo.t >= 0.05 then
+    setupV071Compare()
+    Demo.state = "v071_compare_shot"
+    Demo.t = 0
+  elseif s == "v071_compare_shot" and Demo.t >= 0.25 then
+    Demo.request("v071-compare.png")
+    Demo.state = "v071_class6"
+    Demo.t = 0
+  elseif s == "v071_class6" and Demo.t >= 0.1 then
+    setupV071Class6()
+    Demo.state = "v071_class6_shot"
+    Demo.t = 0
+  elseif s == "v071_class6_shot" and Demo.t >= 0.25 then
+    Demo.request("v071-class6.png")
+    Demo.state = "v071_class14"
+    Demo.t = 0
+  elseif s == "v071_class14" and Demo.t >= 0.1 then
+    setupV071Class14()
+    Demo.state = "v071_class14_shot"
+    Demo.t = 0
+  elseif s == "v071_class14_shot" and Demo.t >= 0.25 then
+    Demo.request("v071-class14.png")
+    Demo.state = "v071_anims"
+    Demo.t = 0
+  elseif s == "v071_anims" and Demo.t >= 0.1 then
+    setupV071Anims()
+    Demo.state = "v071_anims_shot"
+    Demo.t = 0
+  elseif s == "v071_anims_shot" then
+    holdV071Anims()
+    if Demo.t >= 0.05 then
+      Demo.request("v071-anims.png")
+      Demo.state = "v071_panel"
+      Demo.t = 0
+    end
+  elseif s == "v071_panel" and Demo.t >= 0.1 then
+    setupV071Panel()
+    Demo.state = "v071_panel_shot"
+    Demo.t = 0
+  elseif s == "v071_panel_shot" and Demo.t >= 0.25 then
+    Demo.request("v071-portrait.png")
+    Demo.state = "v071_codex"
+    Demo.t = 0
+  elseif s == "v071_codex" and Demo.t >= 0.1 then
+    setupV071Codex()
+    Demo.state = "v071_codex_shot"
+    Demo.t = 0
+  elseif s == "v071_codex_shot" and Demo.t >= 0.25 then
+    Demo.request("v071-codex.png")
+    Demo.state = "v071_done"
+    Demo.t = 0
+  elseif s == "v071_done" and Demo.t >= 0.3 and not Demo.pending then
+    Demo.done = true
+    print("[demo] v0.7.1 shots done")
+    love.event.quit()
+  end
+end
+
 function Demo.update(dt)
   if not Demo.enabled or Demo.done then return end
+  if Demo.shotsV071 then
+    updateV071(dt)
+    return
+  end
   if Demo.shotsV070 then
     updateV070(dt)
     return
