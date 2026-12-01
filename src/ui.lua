@@ -30,6 +30,10 @@ UI.classHits = {}
 UI.awakenHits = {}
 UI.classClose = nil
 UI.coreHits = {}
+UI.coreBar = nil
+UI.coreDetailOpen = false
+UI.coreDetail = nil
+UI.coreDetailClose = nil
 
 local function inBtn(name, mx, my)
   local b = T[name]
@@ -185,6 +189,10 @@ function UI.update(dt)
       UI.hover = "class-close"
     elseif UI.statClose and U.hit(mx, my, UI.statClose) then
       UI.hover = "stat-close"
+    elseif UI.coreDetailClose and U.hit(mx, my, UI.coreDetailClose) then
+      UI.hover = "core-detail-close"
+    elseif UI.coreBar and U.hit(mx, my, UI.coreBar) then
+      UI.hover = "core-bar"
     elseif UI.statPanel and U.hit(mx, my, UI.statPanel) then
       UI.hover = "stat-panel"
     elseif Updater.hits.check and U.hit(mx, my, Updater.hits.check) then
@@ -372,20 +380,35 @@ function UI.drawTopBar()
   local pityRatio = 1 - (Game.pity / math.max(1, Game.pityMax))
   U.rr("fill", px + 9, 33, 68 * math.max(0, math.min(1, pityRatio)), 6, 2)
   local cx = px + 86
+  UI.coreBar = { x = px, y = 11, w = pw, h = 40 }
   local owned = {}
   for _, id in ipairs(Game.CORE_ORDER) do
-    if Game.cores[id] then
-      local def = Game.CORE_DEFS[id]
-      owned[#owned + 1] = def and (def.short or def.name) or id
-    end
+    if Game.cores[id] then owned[#owned + 1] = id end
   end
-  love.graphics.setFont(Fonts.tiny)
   if #owned == 0 then
+    love.graphics.setFont(Fonts.tiny)
     love.graphics.setColor(T.dim)
     love.graphics.print("尚未获得核心", cx, 16)
   else
-    love.graphics.setColor(T.goldLight)
-    love.graphics.printf(table.concat(owned, "  "), cx, 15, pw - (cx - px) - 8, "left")
+    local gap = 3
+    local size = 26
+    local avail = pw - (cx - px) - 8
+    local need = #owned * size + (#owned - 1) * gap
+    if need > avail then
+      gap = 2
+      size = math.max(16, math.floor((avail - (#owned - 1) * gap) / #owned))
+    end
+    local ix = cx
+    local iy = 11 + math.floor((40 - size) * 0.5)
+    for _, id in ipairs(owned) do
+      Sprites.drawCoreIcon(id, ix, iy, size)
+      ix = ix + size + gap
+    end
+  end
+  if U.hit(mx, my, UI.coreBar) then
+    love.graphics.setLineWidth(2)
+    love.graphics.setColor(0.98, 0.90, 0.45, 0.95)
+    U.rr("line", px + 1, 12, pw - 2, 38, 8)
   end
 end
 
@@ -921,16 +944,21 @@ function UI.drawCodex()
     love.graphics.setColor(0.45, 0.38, 0.22, 0.7)
     love.graphics.setLineWidth(1)
     U.rr("line", listX, ry, listW, rowH - 6, 8)
-    Sprites.drawPortrait(e.sprite, listX + 8, ry + 16, 36)
-    if e.classSprite and e.classSprite ~= e.sprite then
-      Sprites.drawPortrait(e.classSprite, listX + 46, ry + 18, 28)
+    Sprites.drawPortrait(e.sprite, listX + 8, ry + 6, 32)
+    local t1a = (e.tier1Sprites and e.tier1Sprites[1]) or e.classSprite
+    local t1b = (e.tier1Sprites and e.tier1Sprites[2]) or e.classSprite2
+    if t1a and t1a ~= e.sprite then
+      Sprites.drawPortrait(t1a, listX + 44, ry + 8, 28)
     end
-    if e.classSprite2 then
-      Sprites.drawPortrait(e.classSprite2, listX + 76, ry + 18, 28)
+    if t1b then
+      Sprites.drawPortrait(t1b, listX + 76, ry + 8, 28)
+    end
+    for ti, tid in ipairs(e.tier2Sprites or {}) do
+      Sprites.drawPortrait(tid, listX + 8 + (ti - 1) * 26, ry + 42, 22)
     end
     love.graphics.setFont(Fonts.bodyB)
     love.graphics.setColor(T.goldLight)
-    love.graphics.print(e.name, listX + 112, ry + 6)
+    love.graphics.print(e.name, listX + 120, ry + 6)
     love.graphics.setFont(Fonts.tiny)
     love.graphics.setColor(T.muted)
     local role = (e.rarityName or "") .. "  ·  " .. (e.role or "")
@@ -939,15 +967,24 @@ function UI.drawCodex()
     end
     love.graphics.print(role, listX + 180, ry + 9)
     love.graphics.setColor(T.cream)
-    love.graphics.printf(e.classPath or "", listX + 112, ry + 28, listW - 130, "left")
+    love.graphics.printf(e.classPath or "", listX + 120, ry + 28, listW - 138, "left")
     love.graphics.setColor(0.78, 0.86, 0.95, 1)
-    love.graphics.printf(e.imprintText or "", listX + 112, ry + 44, listW - 130, "left")
+    love.graphics.printf(e.imprintText or "", listX + 120, ry + 44, listW - 138, "left")
     love.graphics.setColor(T.gold)
-    love.graphics.printf(e.awakenPath or "", listX + 112, ry + 60, listW - 130, "left")
+    love.graphics.printf(e.awakenPath or "", listX + 120, ry + 60, listW - 138, "left")
   end
 end
 
-local function drawChoiceCard(card, title, lines, spriteId, hovered, accent)
+local function cardBodyScale(spriteId, maxPx)
+  local def = Sprites.defs and Sprites.defs[spriteId]
+  if not def then return 2 end
+  local native = def.drawScale or 4
+  local body = math.max(8, (def.footY or 23) - (def.topY or 0))
+  if body * native > maxPx then return maxPx / body end
+  return native
+end
+
+local function drawChoiceCard(card, title, lines, spriteId, hovered, accent, coreId)
   love.graphics.setColor(0, 0, 0, 0.35)
   U.rr("fill", card.x + 3, card.y + 4, card.w, card.h, 12)
   love.graphics.setColor(hovered and 0.16 or 0.10, hovered and 0.14 or 0.11, hovered and 0.10 or 0.16, 0.98)
@@ -955,27 +992,34 @@ local function drawChoiceCard(card, title, lines, spriteId, hovered, accent)
   love.graphics.setLineWidth(hovered and 3 or 2)
   love.graphics.setColor(accent or T.gold)
   U.rr("line", card.x + 1, card.y + 1, card.w - 2, card.h - 2, 12)
-  if spriteId then
-    local drawOpts = { noShadow = false }
-    local sdef = Sprites.defs and Sprites.defs[spriteId]
-    -- Puny sheets are drawn small on the card. Calibrated sculpts keep the
-    -- same scale they use on the field, so a class preview matches the unit.
-    if not (sdef and sdef.drawScale) then
-      drawOpts.scale = 2
-    end
+
+  local well = { x = card.x + 18, y = card.y + 16, w = card.w - 36, h = 132 }
+  love.graphics.setColor(0.05, 0.06, 0.09, 1)
+  U.rr("fill", well.x, well.y, well.w, well.h, 8)
+  love.graphics.setLineWidth(1)
+  love.graphics.setColor(0.45, 0.38, 0.22, 0.85)
+  U.rr("line", well.x + 0.5, well.y + 0.5, well.w - 1, well.h - 1, 8)
+  if coreId then
+    local size = 72
+    Sprites.drawCoreIcon(coreId, well.x + (well.w - size) * 0.5, well.y + (well.h - size) * 0.5, size)
+  elseif spriteId then
     Sprites.drawEntity({
       sprite = spriteId,
       anim = "idle",
       animT = Game.time or 0,
       facing = "E",
-    }, card.x + card.w * 0.5, card.y + 136, drawOpts)
+    }, well.x + well.w * 0.5, well.y + well.h - 8, {
+      scale = cardBodyScale(spriteId, 112),
+      noShadow = false,
+    })
   end
+
   love.graphics.setFont(Fonts.heading)
   love.graphics.setColor(T.goldLight)
-  love.graphics.printf(title or "", card.x + 12, card.y + 150, card.w - 24, "center")
+  love.graphics.printf(title or "", card.x + 12, well.y + well.h + 8, card.w - 24, "center")
   love.graphics.setFont(Fonts.small)
   love.graphics.setColor(T.cream)
-  local y = card.y + 178
+  local y = well.y + well.h + 36
   for _, line in ipairs(lines or {}) do
     local wrapped = wrapLines(Fonts.small, line, card.w - 28)
     for _, wl in ipairs(wrapped) do
@@ -1101,15 +1145,109 @@ function UI.drawCoreOffer()
     local def = Game.coreDef(id) or { name = id, desc = "" }
     local card = { x = x0 + (i - 1) * (cardW + gap), y = y0, w = cardW, h = cardH, id = id }
     local hover = U.hit(mx, my, card)
-    drawChoiceCard(card, def.name, { def.desc or "" }, nil, hover, hover and T.goldLight or {0.72, 0.55, 0.95, 1})
-    love.graphics.setFont(Fonts.heading)
-    love.graphics.setColor(T.gold)
-    love.graphics.printf(tostring(i), card.x, card.y + 28, card.w, "center")
+    drawChoiceCard(card, def.name, { def.desc or "" }, nil, hover, hover and T.goldLight or {0.72, 0.55, 0.95, 1}, id)
+    love.graphics.setFont(Fonts.smallB)
+    love.graphics.setColor(T.goldLight)
+    love.graphics.print(tostring(i), card.x + 26, card.y + 22)
     UI.coreHits[#UI.coreHits + 1] = card
   end
   love.graphics.setFont(Fonts.tiny)
   love.graphics.setColor(T.muted)
   love.graphics.printf("按 1 或 2 或 3", 0, y0 + cardH + 16, T.W, "center")
+end
+
+function UI.drawCoreDetail()
+  UI.coreDetail = nil
+  UI.coreDetailClose = nil
+  if not UI.coreDetailOpen then return end
+  if UI.codexOpen or Game.classOffer or Game.awakenOffer or Game.mode == "corepick" then
+    UI.coreDetailOpen = false
+    return
+  end
+
+  local owned = {}
+  for _, id in ipairs(Game.CORE_ORDER) do
+    if Game.cores[id] then owned[#owned + 1] = id end
+  end
+
+  love.graphics.setColor(0, 0, 0, 0.62)
+  love.graphics.rectangle("fill", 0, 0, T.W, T.H)
+
+  local cols = (#owned > 1) and 2 or 1
+  local rows = math.max(1, math.ceil(#owned / cols))
+  local cellW, cellH = 330, 96
+  local w = (cols == 1 and #owned == 0) and 560 or (cols * cellW + 48)
+  local h
+  if #owned == 0 then
+    h = 250
+  else
+    h = 88 + rows * cellH + 56
+  end
+  local x = math.floor((T.W - w) * 0.5)
+  local y = math.floor((T.H - h) * 0.5)
+  UI.coreDetail = { x = x, y = y, w = w, h = h }
+
+  love.graphics.setColor(0, 0, 0, 0.4)
+  U.rr("fill", x + 5, y + 6, w, h, 14)
+  love.graphics.setColor(0.09, 0.10, 0.15, 0.98)
+  U.rr("fill", x, y, w, h, 14)
+  love.graphics.setLineWidth(2)
+  love.graphics.setColor(T.gold)
+  U.rr("line", x + 2, y + 2, w - 4, h - 4, 12)
+
+  love.graphics.setFont(Fonts.plaque)
+  love.graphics.setColor(T.goldLight)
+  love.graphics.printf("核心", x, y + 16, w, "center")
+
+  local cb = { x = x + w - 88, y = y + 16, w = 68, h = 30 }
+  UI.coreDetailClose = cb
+  local mx, my = love.mouse.getPosition()
+  local hover = U.hit(mx, my, cb)
+  love.graphics.setColor(hover and 0.40 or 0.22, hover and 0.24 or 0.16, hover and 0.16 or 0.12, 1)
+  U.rr("fill", cb.x, cb.y, cb.w, cb.h, 6)
+  love.graphics.setColor(hover and T.goldLight or T.gold)
+  U.rr("line", cb.x, cb.y, cb.w, cb.h, 6)
+  love.graphics.setFont(Fonts.smallB)
+  love.graphics.setColor(T.cream)
+  love.graphics.printf("关闭", cb.x, cb.y + 7, cb.w, "center")
+
+  if #owned == 0 then
+    love.graphics.setFont(Fonts.body)
+    love.graphics.setColor(T.cream)
+    love.graphics.printf("尚未获得核心。", x + 36, y + 78, w - 72, "center")
+    love.graphics.setFont(Fonts.small)
+    love.graphics.setColor(T.muted)
+    love.graphics.printf("每关打完第 3、第 6、第 9 波，可以从三个核心里选一个。", x + 28, y + 118, w - 56, "center")
+    love.graphics.printf("选中的会留在右上角。点那一块，可以再看效果。", x + 28, y + 146, w - 56, "center")
+    return
+  end
+
+  love.graphics.setFont(Fonts.tiny)
+  love.graphics.setColor(T.muted)
+  love.graphics.printf("已经拿到的核心。点空白处或「关闭」收起。", x + 24, y + 58, w - 48, "center")
+
+  for i, id in ipairs(owned) do
+    local def = Game.coreDef(id) or { name = id, desc = "" }
+    local col = (i - 1) % cols
+    local row = math.floor((i - 1) / cols)
+    local cx = x + 24 + col * cellW
+    local cy = y + 80 + row * cellH
+    love.graphics.setColor(0.06, 0.07, 0.10, 1)
+    U.rr("fill", cx, cy, cellW - 16, cellH - 10, 8)
+    Sprites.drawCoreIcon(id, cx + 10, cy + 14, 48)
+    love.graphics.setFont(Fonts.bodyB)
+    love.graphics.setColor(T.goldLight)
+    love.graphics.print(def.name or id, cx + 68, cy + 10)
+    love.graphics.setFont(Fonts.small)
+    love.graphics.setColor(T.cream)
+    local wrapped = wrapLines(Fonts.small, def.desc or "", cellW - 96)
+    local ty = cy + 36
+    for _, line in ipairs(wrapped) do
+      if ty > cy + cellH - 18 then break end
+      love.graphics.print(line, cx + 68, ty)
+      ty = ty + 18
+    end
+  end
 end
 
 function UI.draw()
@@ -1128,6 +1266,7 @@ function UI.draw()
   UI.drawAwakenOffer()
   UI.drawCoreOffer()
   UI.drawCodex()
+  UI.drawCoreDetail()
   UI.drawUpdate()
 end
 
@@ -1176,6 +1315,27 @@ end
 function UI.click(x, y)
   local upd = UI.clickUpdate(x, y)
   if upd then return upd end
+
+  if UI.codexOpen or Game.classOffer or Game.awakenOffer or Game.mode == "corepick" then
+    UI.coreDetailOpen = false
+  end
+  if UI.coreDetailOpen then
+    if UI.coreDetailClose and U.hit(x, y, UI.coreDetailClose) then
+      Audio.play("click")
+      UI.coreDetailOpen = false
+      return "consume"
+    end
+    if UI.coreBar and U.hit(x, y, UI.coreBar) then
+      Audio.play("click")
+      UI.coreDetailOpen = false
+      return "consume"
+    end
+    if not (UI.coreDetail and U.hit(x, y, UI.coreDetail)) then
+      Audio.play("click")
+      UI.coreDetailOpen = false
+    end
+    return "consume"
+  end
 
   if UI.codexOpen then
     if UI.codexClose and U.hit(x, y, UI.codexClose) then
@@ -1233,6 +1393,13 @@ function UI.click(x, y)
     end
     return "consume"
   end
+  if UI.coreBar and U.hit(x, y, UI.coreBar)
+      and Game.mode ~= "corepick" and not Game.classOffer and not Game.awakenOffer and not UI.codexOpen then
+    Audio.play("click")
+    UI.coreDetailOpen = true
+    return "consume"
+  end
+
   if UI.statClose and U.hit(x, y, UI.statClose) then
     Audio.play("click")
     Battle.clearSelect()

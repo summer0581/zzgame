@@ -584,8 +584,14 @@ function Units.codexEntries()
   for _, def in ipairs(Symbols.list) do
     local t1 = Symbols.tier1BySymbol[def.id] or {}
     local names = {}
+    local tier1Sprites = {}
+    local tier2Sprites = {}
     for _, c in ipairs(t1) do
       names[#names + 1] = c.name
+      tier1Sprites[#tier1Sprites + 1] = c.sprite or c.id
+      for _, child in ipairs(Symbols.tier2ByParent[c.id] or {}) do
+        tier2Sprites[#tier2Sprites + 1] = child.sprite or child.id
+      end
     end
     local e = {
       id = def.id,
@@ -599,6 +605,8 @@ function Units.codexEntries()
       sprite = def.id,
       classSprite = t1[1] and t1[1].sprite or def.id,
       classSprite2 = t1[2] and t1[2].sprite or nil,
+      tier1Sprites = tier1Sprites,
+      tier2Sprites = tier2Sprites,
       options = t1,
     }
     e.star1 = "先点被吸收的单位，再点这一名：它留下，并加上对方的全部等级。" .. (def.hint or def.role)

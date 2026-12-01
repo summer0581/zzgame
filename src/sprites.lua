@@ -198,6 +198,17 @@ function Sprites.load()
   if love.filesystem.getInfo("assets/projectiles/lm_arrow.png") then
     Sprites.lmArrow = loadImage("assets/projectiles/lm_arrow.png")
   end
+  -- Original pixel icons drawn for this prototype. Not from another game.
+  Sprites.coreIcons = {}
+  for _, id in ipairs({
+    "goldtooth", "clock", "wildeye", "purse", "extras",
+    "magnet", "stipend", "charm", "goldbag",
+  }) do
+    local path = "assets/ui/cores/" .. id .. ".png"
+    if love.filesystem.getInfo(path) then
+      Sprites.coreIcons[id] = loadImage(path)
+    end
+  end
   Sprites.orb    = loadImage("assets/projectiles/orb.png")
   Sprites.star   = loadImage("assets/projectiles/spark.png")
   Sprites.hit    = loadImage("assets/projectiles/hit.png")
@@ -423,6 +434,18 @@ function Sprites.spriteTop(entity, x, y)
   local body = foot - (def.topY or 0)
   local top = y - body * scale + 2 * scale
   return math.floor(top + 0.5), (def.fw * scale)
+end
+
+function Sprites.drawCoreIcon(id, x, y, size)
+  local img = Sprites.coreIcons and Sprites.coreIcons[id]
+  if not img then return false end
+  size = size or img:getWidth()
+  local s = size / img:getWidth()
+  local nearest = math.max(1, math.floor(s + 0.2))
+  if math.abs(nearest - s) < 0.35 then s = nearest end
+  love.graphics.setColor(1, 1, 1, 1)
+  love.graphics.draw(img, math.floor(x + 0.5), math.floor(y + 0.5), 0, s, s)
+  return true
 end
 
 function Sprites.drawPortrait(id, x, y, size)

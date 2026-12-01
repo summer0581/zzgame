@@ -92,6 +92,10 @@ function Demo.detect(argv)
       Demo.shotsV090 = true
       return true
     end
+    if a == "--shots-v100" then
+      Demo.shotsV100 = true
+      return true
+    end
   end
   return false
 end
@@ -234,6 +238,10 @@ function Demo.start()
     Demo.state = "v090_lineup"
     Demo.t = 0
     print("[demo] capturing v0.9.0 infantry shots")
+  elseif Demo.shotsV100 then
+    Demo.state = "v100_cores"
+    Demo.t = 0
+    print("[demo] capturing v0.10.0 core and class shots")
   elseif Demo.shotsV071 or Demo.shotsV072 then
     Demo.state = "v071_compare"
     Demo.t = 0
@@ -906,10 +914,67 @@ local function runSelftest()
     end
   end
 
-  if Version.string ~= "0.9.0" then
-    fail("version should be 0.9.0, got " .. tostring(Version.string))
+  if Version.string ~= "0.10.0" then
+    fail("version should be 0.10.0, got " .. tostring(Version.string))
   else
-    ok("version string is 0.9.0")
+    ok("version string is 0.10.0")
+  end
+
+  do
+    local missing = {}
+    for _, id in ipairs(Game.CORE_ORDER) do
+      if not (Sprites.coreIcons and Sprites.coreIcons[id]) then
+        missing[#missing + 1] = id
+      end
+    end
+    if not (Sprites.coreIcons and Sprites.coreIcons.goldbag) then
+      missing[#missing + 1] = "goldbag"
+    end
+    if #missing > 0 then
+      fail("core icons missing: " .. table.concat(missing, ","))
+    else
+      ok("core icons for all nine choices")
+    end
+    local shield = nil
+    for _, e in ipairs(Units.codexEntries()) do
+      if e.name == "盾" then shield = e break end
+    end
+    local pics = shield and shield.tier2Sprites or nil
+    if not pics or #pics < 4 then
+      fail("图鉴 should show the shield's four second classes")
+    else
+      ok("图鉴 lists tier-2 class sprites")
+    end
+    UI.codexOpen = false
+    UI.codexBtn = nil
+    UI.statPanel = nil
+    UI.statClose = nil
+    UI.classClose = nil
+    UI.benchHits = {}
+    UI.actionHits = {}
+    UI.classHits = {}
+    UI.awakenHits = {}
+    UI.coreHits = {}
+    Game.classOffer = nil
+    Game.awakenOffer = nil
+    Game.mode = "recruit"
+    Game.cores = {}
+    UI.coreDetailOpen = false
+    UI.coreBar = { x = 1200, y = 600, w = 80, h = 40 }
+    UI.click(1220, 610)
+    if not UI.coreDetailOpen then
+      fail("clicking the core area should open details with no cores")
+    else
+      ok("empty core area opens the detail")
+    end
+    UI.coreDetail = { x = 400, y = 200, w = 200, h = 120 }
+    UI.coreDetailClose = nil
+    UI.click(10, 700)
+    if UI.coreDetailOpen then
+      fail("clicking outside the core detail should close it")
+    else
+      ok("core detail closes on an outside click")
+    end
   end
 
   do
@@ -2202,8 +2267,93 @@ local function updateV090(dt)
   end
 end
 
+local function setupV100Quiet()
+  Game.reset()
+  Game.bench = {}
+  Battle.resetRun()
+  UI.codexOpen = false
+  UI.coreDetailOpen = false
+  Game.classOffer = nil
+  Game.awakenOffer = nil
+  Game.banners = {}
+  Battle.clearSelect()
+end
+
+local function updateV100(dt)
+  Demo.t = Demo.t + dt
+  local s = Demo.state
+  if s == "v100_cores" and Demo.t >= 0.05 then
+    setupV100Quiet()
+    Game.beginCoreOffer({ "goldtooth", "clock", "goldbag" })
+    Game.banners = {}
+    Demo.state = "v100_cores_shot"
+    Demo.t = 0
+  elseif s == "v100_cores_shot" and Demo.t >= 0.3 then
+    Demo.request("v100-cores.png")
+    Demo.state = "v100_bar"
+    Demo.t = 0
+  elseif s == "v100_bar" and Demo.t >= 0.05 then
+    setupV100Quiet()
+    Game.cores = { goldtooth = true, clock = true, wildeye = true, purse = true }
+    Game.message = "右上角是已经获得的核心"
+    Demo.state = "v100_bar_shot"
+    Demo.t = 0
+  elseif s == "v100_bar_shot" and Demo.t >= 0.3 then
+    Demo.request("v100-bar.png")
+    Demo.state = "v100_detail"
+    Demo.t = 0
+  elseif s == "v100_detail" and Demo.t >= 0.05 then
+    UI.coreDetailOpen = true
+    Demo.state = "v100_detail_shot"
+    Demo.t = 0
+  elseif s == "v100_detail_shot" and Demo.t >= 0.3 then
+    Demo.request("v100-detail.png")
+    Demo.state = "v100_empty"
+    Demo.t = 0
+  elseif s == "v100_empty" and Demo.t >= 0.05 then
+    setupV100Quiet()
+    Game.cores = {}
+    UI.coreDetailOpen = true
+    Game.message = "还没有核心时也可以点开"
+    Demo.state = "v100_empty_shot"
+    Demo.t = 0
+  elseif s == "v100_empty_shot" and Demo.t >= 0.3 then
+    Demo.request("v100-detail-empty.png")
+    Demo.state = "v100_class6"
+    Demo.t = 0
+  elseif s == "v100_class6" and Demo.t >= 0.05 then
+    setupV100Quiet()
+    local u = Game.recruit("shield", 1, { level = 6 })[1]
+    Game.openClassOffer(u)
+    Demo.state = "v100_class6_shot"
+    Demo.t = 0
+  elseif s == "v100_class6_shot" and Demo.t >= 0.35 then
+    Demo.request("v100-class6.png")
+    Demo.state = "v100_class14"
+    Demo.t = 0
+  elseif s == "v100_class14" and Demo.t >= 0.05 then
+    setupV100Quiet()
+    local u = Game.recruit("shield", 1, { level = 14, classId = "bastion", classTier = 1 })[1]
+    Game.openClassOffer(u)
+    Demo.state = "v100_class14_shot"
+    Demo.t = 0
+  elseif s == "v100_class14_shot" and Demo.t >= 0.35 then
+    Demo.request("v100-class14.png")
+    Demo.state = "v100_done"
+    Demo.t = 0
+  elseif s == "v100_done" and Demo.t >= 0.3 and not Demo.pending then
+    Demo.done = true
+    print("[demo] v0.10.0 shots done")
+    love.event.quit()
+  end
+end
+
 function Demo.update(dt)
   if not Demo.enabled or Demo.done then return end
+  if Demo.shotsV100 then
+    updateV100(dt)
+    return
+  end
   if Demo.shotsV090 then
     updateV090(dt)
     return
