@@ -59,8 +59,9 @@ function T.compute()
   T.restartBtn = {x = T.W * 0.5 - 110, y = T.H * 0.5 + 48, w = 220, h = 56}
   T.nextBtn    = {x = T.W * 0.5 - 110, y = T.H * 0.5 + 48, w = 220, h = 56}
 
-  T.field = {x = 452, y = 70, w = 932, h = 548}
-  T.bench = {x = 452, y = 628, w = 932, h = 156}
+  -- The old recruit tray is gone. The field uses that space.
+  T.field = {x = 452, y = 70, w = 932, h = 710}
+  T.bench = {x = 452, y = 780, w = 932, h = 0}
 
   local midY = T.field.y + T.field.h * 0.58
 

@@ -321,10 +321,19 @@ function Units.pickKeep(a, b, _kind)
   return b, a
 end
 
-function Units.mergeInto(keep, consumed, _kind)
-  local add = math.max(1, (consumed and consumed.level) or 1)
-  keep.level = (keep.level or 1) + add
-  local report = Imprints.absorb(keep, consumed)
+function Units.mergeInto(keep, consumed, mode)
+  mode = mode or "level"
+  local report
+  if mode == "skill" then
+    local before = keep.level or 1
+    report = Imprints.absorb(keep, consumed)
+    report.levelDelta = (keep.level or 1) - before
+    report.mode = "skill"
+  else
+    local add = math.max(1, (consumed and consumed.level) or 1)
+    keep.level = (keep.level or 1) + add
+    report = { action = "levels", added = add, mode = "level", levelDelta = add }
+  end
   Units.applyStats(keep, { fill = true })
   keep.name = Units.displayName(keep)
   keep.sprite = Units.spriteOf(keep)

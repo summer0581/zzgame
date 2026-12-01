@@ -96,6 +96,10 @@ function Demo.detect(argv)
       Demo.shotsV100 = true
       return true
     end
+    if a == "--shots-v110" then
+      Demo.shotsV110 = true
+      return true
+    end
   end
   return false
 end
@@ -242,6 +246,10 @@ function Demo.start()
     Demo.state = "v100_cores"
     Demo.t = 0
     print("[demo] capturing v0.10.0 core and class shots")
+  elseif Demo.shotsV110 then
+    Demo.state = "v110_deploy"
+    Demo.t = 0
+    print("[demo] capturing v0.11.0 field and merge shots")
   elseif Demo.shotsV071 or Demo.shotsV072 then
     Demo.state = "v071_compare"
     Demo.t = 0
@@ -579,46 +587,46 @@ local function runSelftest()
   Game.bench = {}
   local host = Game.recruit("spear", 1)[1]
   local feed = Game.recruit("spear", 1)[1]
-  Game.tryMerge(feed, host)
-  if not host.imprint or host.imprint.id ~= "spear" or host.imprint.level ~= 1 or host.level ~= 2 then
-    fail("merge should grant 贯刺刻印 1, got "
-      .. tostring(host.imprint and host.imprint.id) .. " lv"
+  Game.tryMerge(feed, host, "skill")
+  if not host.imprint or host.imprint.id ~= "spear" or host.imprint.level ~= 1 or host.level ~= 1 then
+    fail("skill merge should grant 贯刺刻印 without the feeder's levels, got "
+      .. tostring(host.imprint and host.imprint.id) .. " seal "
       .. tostring(host.imprint and host.imprint.level) .. " unit " .. tostring(host.level))
   elseif not (Game.message or ""):find("刻印", 1, true) then
     fail("merge message should mention 刻印: " .. tostring(Game.message))
   else
-    ok("合成传入「贯刺刻印」1 级")
+    ok("技能合并传入「贯刺刻印」，等级不变")
   end
   local again = Game.recruit("spear", 1)[1]
-  Game.tryMerge(again, host)
-  if not host.imprint or host.imprint.level ~= 2 or host.level ~= 3 then
-    fail("same imprint should upgrade, got level "
+  Game.tryMerge(again, host, "skill")
+  if not host.imprint or host.imprint.level ~= 2 or host.level ~= 1 then
+    fail("same imprint should upgrade without a full level, got seal "
       .. tostring(host.imprint and host.imprint.level) .. " unit " .. tostring(host.level))
   else
-    ok("相同刻印升到 2 级")
+    ok("相同刻印升到 2 级，等级仍是 1")
   end
   host.imprint.level = 5
-  local capped = Game.recruit("spear", 1)[1]
+  local capped = Game.recruit("spear", 1, { level = 4 })[1]
   local levelBefore = host.level
-  Game.tryMerge(capped, host)
-  if host.imprint.level ~= 5 or host.level ~= levelBefore + 1 then
-    fail("capped imprint should stay at 5 and not add an extra level, unit "
+  Game.tryMerge(capped, host, "skill")
+  if host.imprint.level ~= 5 or host.level ~= levelBefore then
+    fail("capped skill merge should not add the feeder's levels, unit "
       .. tostring(host.level) .. " imprint " .. tostring(host.imprint.level))
   else
-    ok("刻印满 5 级后不再升级，也不额外加级")
+    ok("刻印已满时，技能合并不再加等级")
   end
-  local jokerSeal = Game.recruit("joker", 1)[1]
+  local jokerSeal = Game.recruit("joker", 1, { level = 4 })[1]
   local beforeConvert = host.level
-  Game.tryMerge(jokerSeal, host)
+  Game.tryMerge(jokerSeal, host, "skill")
   if not host.imprint or host.imprint.id ~= "spear" or host.imprint.level ~= 5 then
     fail("full slot should keep the old imprint")
-  elseif host.level ~= beforeConvert + 1 + 1 then
-    fail("different imprint should convert into +1 level, got " .. tostring(host.level)
+  elseif host.level ~= beforeConvert + 1 then
+    fail("different imprint should convert into +1 level only, got " .. tostring(host.level)
       .. " from " .. tostring(beforeConvert))
   elseif not (Game.message or ""):find("折算", 1, true) then
     fail("convert should be explained, message=" .. tostring(Game.message))
   else
-    ok("刻印栏已满时，不同刻印折算为 1 级")
+    ok("刻印栏已满时，不同刻印只折算为 1 级")
   end
   local lines = table.concat(Units.skillLines(host), " ")
   if not lines:find("贯刺刻印", 1, true) or not lines:find("一阶", 1, true) then
@@ -698,12 +706,23 @@ local function runSelftest()
   if not fed or mage.symbol ~= "mage" or mage.level ~= 3 or spearLeft then
     fail("spear should feed a mage to level 3, got " .. tostring(mage.symbol)
       .. " lv" .. tostring(mage.level))
-  elseif not mage.imprint or mage.imprint.id ~= "spear" then
-    fail("cross merge should pass the spear imprint")
+  elseif mage.imprint then
+    fail("等级升级 should not grant a new imprint")
   elseif not (Game.message or ""):find("留下", 1, true) then
     fail("merge message should say who stays: " .. tostring(Game.message))
   else
-    ok("矛被吸收，法师留下并升到 3 级")
+    ok("等级升级：矛被吸收，法师留下并升到 3 级，没有新刻印")
+  end
+  local skillMage = Game.recruit("mage", 1)[1]
+  local skillSpear = Game.recruit("spear", 1, { level = 4 })[1]
+  Game.tryMerge(skillSpear, skillMage, "skill")
+  if skillMage.symbol ~= "mage" or skillMage.level ~= 1
+      or not skillMage.imprint or skillMage.imprint.id ~= "spear" then
+    fail("cross skill merge should give the spear imprint and keep level 1, got "
+      .. tostring(skillMage.symbol) .. " lv" .. tostring(skillMage.level)
+      .. " seal " .. tostring(skillMage.imprint and skillMage.imprint.id))
+  else
+    ok("跨兵种技能合并只给刻印，不加全部等级")
   end
   local sameA = Game.recruit("shield", 1)[1]
   local sameB = Game.recruit("shield", 1)[1]
@@ -756,6 +775,66 @@ local function runSelftest()
       .. tostring(aw and aw.level) .. " awaken " .. tostring(aw and aw.awakenTier))
   else
     ok("两名 14 级弓合成升到 28 级，不会直接觉醒")
+  end
+
+  Game.reset()
+  local dragA = Game.recruit("spear", 1, { level = 3 })[1]
+  local dragB = Game.recruit("mage", 1)[1]
+  if not Game.deployFresh(dragA) or not Game.deployFresh(dragB) then
+    fail("preparing two field soldiers for the drag test failed")
+  else
+    dragA.x, dragA.y = T.deploy.x + 48, T.deploy.y + 70
+    dragB.x, dragB.y = T.deploy.x + 300, T.deploy.y + 240
+    if not UI.beginDrag(dragA.x, dragA.y) then
+      fail("should grab the soldier on the field")
+    else
+      UI.pointerMove(dragB.x, dragB.y)
+      UI.endDrag(dragB.x, dragB.y)
+    end
+    if not Game.mergeOffer or Game.mergeOffer.consumed ~= dragA or Game.mergeOffer.keep ~= dragB then
+      fail("dragging onto another soldier should open the merge offer")
+    else
+      ok("拖到另一名士兵身上，弹出合成界面")
+    end
+    Game.closeMergeOffer()
+    if Game.mergeOffer or dragA.level ~= 3 or dragB.level ~= 1 or not Game.isOnField(dragA) or not Game.isOnField(dragB) then
+      fail("cancel should leave both soldiers unchanged")
+    else
+      ok("取消合成后，两名士兵都还在")
+    end
+    Game.openMergeOffer(dragA, dragB)
+    Game.confirmMerge("level")
+    if dragB.level ~= 4 or dragB.symbol ~= "mage" or dragB.imprint or Game.isOnField(dragA) then
+      fail("confirming 等级升级 should add levels only, lv=" .. tostring(dragB.level)
+        .. " seal=" .. tostring(dragB.imprint and dragB.imprint.id))
+    else
+      ok("确认等级升级后，只加等级")
+    end
+  end
+
+  Game.reset()
+  Game.gold = 5000
+  local spun = Game.beginSpin({ forcedGrid = Game.forcedWinGrid() })
+  if not spun then
+    fail("could not start a scripted spin")
+  else
+    Game.resolveSpin()
+    if Battle.fieldCount() < 3 or #Game.bench ~= 0 then
+      fail("won soldiers should stand on the field, field=" .. tostring(Battle.fieldCount())
+        .. " bench=" .. tostring(#Game.bench))
+    else
+      local meleeX, rangedX = 0, 1e9
+      for _, u in ipairs(Battle.units) do
+        if u.melee and u.x > meleeX then meleeX = u.x end
+        if (not u.melee) and u.x < rangedX then rangedX = u.x end
+      end
+      if meleeX <= rangedX then
+        fail("melee should land further forward than ranged, melee="
+          .. tostring(meleeX) .. " ranged=" .. tostring(rangedX))
+      else
+        ok("转到后士兵已在战场，近战更靠前")
+      end
+    end
   end
 
   -- 5) Combat: free movement, front/back, range limit, win
@@ -914,10 +993,10 @@ local function runSelftest()
     end
   end
 
-  if Version.string ~= "0.10.0" then
-    fail("version should be 0.10.0, got " .. tostring(Version.string))
+  if Version.string ~= "0.11.0" then
+    fail("version should be 0.11.0, got " .. tostring(Version.string))
   else
-    ok("version string is 0.10.0")
+    ok("version string is 0.11.0")
   end
 
   do
@@ -2348,8 +2427,102 @@ local function updateV100(dt)
   end
 end
 
+local function updateV110(dt)
+  Demo.t = Demo.t + dt
+  local s = Demo.state
+  if s == "v110_deploy" and Demo.t >= 0.05 then
+    Game.reset()
+    Game.gold = 5000
+    Game.bench = {}
+    Battle.resetRun()
+    UI.codexOpen = false
+    UI.coreDetailOpen = false
+    Game.classOffer = nil
+    Game.awakenOffer = nil
+    Game.mergeOffer = nil
+    Game.banners = {}
+    Game.beginSpin({ forcedGrid = Game.forcedWinGrid() })
+    Game.resolveSpin()
+    Game.banners = {}
+    Game.floaters = {}
+    Game.phase = "idle"
+    Game.message = "转到后，士兵直接出现在战场上"
+    Battle.clearSelect()
+    Demo.state = "v110_deploy_shot"
+    Demo.t = 0
+  elseif s == "v110_deploy_shot" and Demo.t >= 0.35 then
+    Demo.request("v110-deploy.png")
+    Demo.state = "v110_offer"
+    Demo.t = 0
+  elseif s == "v110_offer" and Demo.t >= 0.05 then
+    Game.reset()
+    Game.bench = {}
+    Battle.resetRun()
+    Game.banners = {}
+    local a = Game.recruit("spear", 1, { level = 2 })[1]
+    local b = Game.recruit("mage", 1)[1]
+    Game.deployFresh(a)
+    Game.deployFresh(b)
+    a.x, a.y = T.deploy.x + 80, T.deploy.y + T.deploy.h * 0.62
+    b.x, b.y = T.deploy.x + 240, T.deploy.y + T.deploy.h * 0.62
+    Game.openMergeOffer(a, b)
+    Battle.clearSelect()
+    Game.message = "拖到身上后，先选择怎么合成"
+    Demo.v110Keep = b
+    Demo.v110Feed = a
+    Demo.state = "v110_offer_shot"
+    Demo.t = 0
+  elseif s == "v110_offer_shot" and Demo.t >= 0.35 then
+    Demo.request("v110-offer.png")
+    Demo.state = "v110_level"
+    Demo.t = 0
+  elseif s == "v110_level" and Demo.t >= 0.05 then
+    Game.confirmMerge("level")
+    Game.banners = {}
+    Game.floaters = {}
+    Battle.select(Demo.v110Keep)
+    Game.message = "选了等级升级"
+    Demo.state = "v110_level_shot"
+    Demo.t = 0
+  elseif s == "v110_level_shot" and Demo.t >= 0.35 then
+    Demo.request("v110-level.png")
+    Demo.state = "v110_skill"
+    Demo.t = 0
+  elseif s == "v110_skill" and Demo.t >= 0.05 then
+    Game.reset()
+    Game.bench = {}
+    Battle.resetRun()
+    Game.classOffer = nil
+    Game.awakenOffer = nil
+    Game.banners = {}
+    local a = Game.recruit("bow", 1, { level = 3 })[1]
+    local b = Game.recruit("shield", 1)[1]
+    Game.deployFresh(a)
+    Game.deployFresh(b)
+    Game.tryMerge(a, b, "skill")
+    Game.banners = {}
+    Game.floaters = {}
+    Battle.select(b)
+    Game.message = "选了技能合并"
+    Demo.state = "v110_skill_shot"
+    Demo.t = 0
+  elseif s == "v110_skill_shot" and Demo.t >= 0.35 then
+    Demo.request("v110-skill.png")
+    Demo.state = "v110_done"
+    Demo.t = 0
+  elseif s == "v110_done" and Demo.t >= 0.3 and not Demo.pending then
+    Demo.done = true
+    print("[demo] v0.11.0 shots done")
+    love.event.quit()
+  end
+end
+
 function Demo.update(dt)
   if not Demo.enabled or Demo.done then return end
+  if Demo.shotsV110 then
+    updateV110(dt)
+    return
+  end
   if Demo.shotsV100 then
     updateV100(dt)
     return

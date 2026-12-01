@@ -34,6 +34,9 @@ UI.coreBar = nil
 UI.coreDetailOpen = false
 UI.coreDetail = nil
 UI.coreDetailClose = nil
+UI.drag = nil
+UI.mergeHits = {}
+UI.mergeCancel = nil
 
 local function inBtn(name, mx, my)
   local b = T[name]
@@ -83,9 +86,8 @@ end
 
 local function layoutActions()
   UI.actionHits = {}
-  local area = T.bench
-  local x = area.x + area.w - 16
-  local y = area.y + 8
+  local x = T.field.x + T.field.w - 16
+  local y = T.field.y + T.field.h - 40
   local sel = Battle.selected
   if not sel or Game.mode ~= "recruit" or Game.phase == "spinning" then
     return
@@ -96,9 +98,6 @@ local function layoutActions()
       id = id, label = label, kind = kind,
       x = x, y = y, w = w, h = 28,
     }
-  end
-  if Game.isOnField(sel) then
-    add("unplace", "撤下", 64, "warn")
   end
   if Units.canClassChange(sel) then
     local label = "选择转职"
@@ -115,28 +114,6 @@ end
 
 local function layoutBench()
   UI.benchHits = {}
-  local list = Game.benchStacks()
-  local area = T.bench
-  local chipW, chipH = 122, 58
-  local gap = 6
-  local x0 = area.x + 12
-  local y0 = area.y + 44
-  local x, y = x0, y0
-  for _, item in ipairs(list) do
-    if x + chipW > area.x + area.w - 10 then
-      x = x0
-      y = y + chipH + gap
-    end
-    local merge = nil
-    if item.count >= 2 then
-      merge = { x = x + chipW - 50, y = y + chipH - 20, w = 44, h = 16 }
-    end
-    UI.benchHits[#UI.benchHits + 1] = {
-      x = x, y = y, w = chipW, h = chipH,
-      item = item, merge = merge,
-    }
-    x = x + chipW + gap
-  end
   layoutActions()
 end
 
@@ -165,12 +142,11 @@ function UI.update(dt)
       for _, a in ipairs(UI.actionHits) do
         if U.hit(mx, my, a) then UI.hover = "action:" .. a.id end
       end
-      for _, b in ipairs(UI.benchHits) do
-        if b.merge and U.hit(mx, my, b.merge) then
-          UI.hover = "merge:" .. b.item.key
-        elseif U.hit(mx, my, b) then
-          UI.hover = "bench:" .. b.item.key
-        end
+      for _, h in ipairs(UI.mergeHits) do
+        if U.hit(mx, my, h) then UI.hover = "merge:" .. (h.id or "") end
+      end
+      if UI.mergeCancel and U.hit(mx, my, UI.mergeCancel) then
+        UI.hover = "merge-cancel"
       end
       if Battle.unitAtPoint(mx, my, 34) then
         UI.hover = "field-unit"
@@ -435,7 +411,7 @@ function UI.drawRoles()
   y = y + 4
   love.graphics.setFont(Fonts.tiny)
   love.graphics.setColor(T.dim)
-  love.graphics.printf("任何兵种都能互相吸收升级：先点被吸收的，再点留下的。刻印 1 栏。每关 10 波。", x, y, w, "left")
+  love.graphics.printf("中奖后士兵直接出现在战场。把一名士兵拖到另一名身上，再选技能合并或等级升级。", x, y, w, "left")
 end
 
 function UI.drawButtons()
@@ -452,7 +428,7 @@ function UI.drawButtons()
   elseif Game.mode == "defeat" then
     fsub = "已结束"
   elseif Battle.boardCount() <= 0 then
-    fsub = "先布置单位"
+    fsub = "先转动招募"
   else
     fsub = "上场 " .. Battle.boardCount() .. " 人"
   end
@@ -463,36 +439,17 @@ function UI.drawButtons()
 end
 
 function UI.drawBench()
-  local a = T.bench
   local mx, my = love.mouse.getPosition()
-  love.graphics.setColor(0, 0, 0, 0.35)
-  U.rr("fill", a.x + 4, a.y + 6, a.w, a.h, 14)
-  love.graphics.setColor(T.panel)
-  U.rr("fill", a.x, a.y, a.w, a.h, 14)
-  love.graphics.setLineWidth(2)
-  love.graphics.setColor(0.62, 0.50, 0.22, 0.85)
-  U.rr("line", a.x + 1, a.y + 1, a.w - 2, a.h - 2, 14)
-  love.graphics.setFont(Fonts.heading)
-  love.graphics.setColor(T.gold)
-  love.graphics.print("已招募", a.x + 16, a.y + 10)
-  love.graphics.setFont(Fonts.tiny)
-  love.graphics.setColor(T.muted)
-  local extra
   local sel = Battle.selected
-  if sel then
-    extra = "已选中「" .. Units.displayName(sel) .. "」 " .. Units.levelLabel(sel)
-    if Units.canClassChange(sel) then
-      extra = extra .. "，可转职"
-    elseif Units.canSecondClass(sel) then
-      extra = extra .. "，可二次转职"
-    elseif Units.canAwaken(sel) then
-      extra = extra .. "，可觉醒"
-    end
-    extra = extra .. "。再点另一名单位：这一名被吸收，后点的留下并加上这些等级。"
-  else
-    extra = "先点被吸收的单位，再点要留下的单位。任何兵种都可以把等级注入另一个。开战前可撤下。"
+  if sel and Game.mode == "recruit" and Game.phase ~= "spinning" and #UI.actionHits > 0 then
+    love.graphics.setFont(Fonts.smallB)
+    love.graphics.setColor(0.05, 0.05, 0.08, 0.72)
+    local label = "已选中「" .. Units.displayName(sel) .. "」 " .. Units.levelLabel(sel)
+    local lw = Fonts.smallB:getWidth(label)
+    love.graphics.rectangle("fill", T.field.x + 12, T.field.y + T.field.h - 40, lw + 16, 28)
+    love.graphics.setColor(T.goldLight)
+    love.graphics.print(label, T.field.x + 20, T.field.y + T.field.h - 34)
   end
-  love.graphics.printf(extra, a.x + 90, a.y + 14, 430, "left")
 
   for _, act in ipairs(UI.actionHits) do
     local hover = U.hit(mx, my, act)
@@ -509,68 +466,6 @@ function UI.drawBench()
     love.graphics.setFont(Fonts.smallB)
     love.graphics.setColor(T.cream)
     love.graphics.printf(act.label, act.x, act.y + 6, act.w, "center")
-  end
-
-  if #UI.benchHits == 0 then
-    love.graphics.setFont(Fonts.body)
-    love.graphics.setColor(T.dim)
-    love.graphics.printf("尚无单位。先转动转盘，中奖后单位会加入这里。", a.x + 16, a.y + 70, a.w - 32, "left")
-    return
-  end
-
-  for _, b in ipairs(UI.benchHits) do
-    local sample = b.item.sample
-    local selected = (Battle.selected and Units.stackKey(Battle.selected) == b.item.key and (not Game.isOnField(Battle.selected)))
-    local canMerge = Battle.selected and select(1, Units.canMerge(Battle.selected, sample))
-    local hover = U.hit(mx, my, b)
-    love.graphics.setColor(0, 0, 0, 0.35)
-    U.rr("fill", b.x + 2, b.y + 3, b.w, b.h, 8)
-    if selected then
-      love.graphics.setColor(0.28, 0.20, 0.08, 1)
-    elseif canMerge then
-      love.graphics.setColor(0.16, 0.22, 0.10, 1)
-    else
-      love.graphics.setColor(0.09, 0.10, 0.14, 1)
-    end
-    U.rr("fill", b.x, b.y, b.w, b.h, 8)
-    love.graphics.setLineWidth((selected or canMerge) and 2.4 or 1.2)
-    if selected then
-      love.graphics.setColor(T.goldLight)
-    elseif canMerge then
-      love.graphics.setColor(0.55, 0.90, 0.45, 1)
-    elseif hover then
-      love.graphics.setColor(0.78, 0.62, 0.28, 1)
-    else
-      love.graphics.setColor(0.40, 0.36, 0.28, 0.9)
-    end
-    U.rr("line", b.x + 1, b.y + 1, b.w - 2, b.h - 2, 8)
-    Sprites.drawPortraitUnit(sample, b.x + 6, b.y + 8, 32)
-    love.graphics.setFont(Fonts.smallB)
-    love.graphics.setColor(T.cream)
-    love.graphics.print(b.item.name, b.x + 42, b.y + 6)
-    Sprites.drawStars(b.x + 48, b.y + 28, b.item.star, b.item.awakenTier or 0)
-    love.graphics.setFont(Fonts.smallB)
-    love.graphics.setColor(T.gold)
-    love.graphics.print("×" .. b.item.count, b.x + b.w - 26, b.y + 6)
-    love.graphics.setFont(Fonts.tiny)
-    love.graphics.setColor(canMerge and {0.70, 1.0, 0.55, 1} or T.goldLight)
-    local imp = b.item.sample and b.item.sample.imprint
-    local impText = (b.item.level or 1) .. "级"
-    if imp then
-      local Imprints = require "src.imprints"
-      local def = Imprints.def(imp.id)
-      if def then impText = impText .. " " .. def.name end
-    end
-    love.graphics.print(impText, b.x + 42, b.y + 36)
-    if b.merge then
-      local mh = U.hit(mx, my, b.merge)
-      if mh then love.graphics.setColor(0.85, 0.65, 0.18, 1)
-      else love.graphics.setColor(0.55, 0.42, 0.12, 1) end
-      U.rr("fill", b.merge.x, b.merge.y, b.merge.w, b.merge.h, 4)
-      love.graphics.setFont(Fonts.tiny)
-      love.graphics.setColor(0.12, 0.08, 0.02, 1)
-      love.graphics.printf("合成", b.merge.x, b.merge.y + 1, b.merge.w, "center")
-    end
   end
 end
 
@@ -808,8 +703,8 @@ function UI.drawStatPanel()
     textRows = textRows + #rows
   end
   h = math.max(h, 176 + textRows * 16 + 16)
-  if y + h > T.bench.y - 8 then
-    h = T.bench.y - 8 - y
+  if y + h > T.field.y + T.field.h - 48 then
+    h = T.field.y + T.field.h - 48 - y
   end
   UI.statPanel = {x = x, y = y, w = w, h = h}
 
@@ -1250,6 +1145,162 @@ function UI.drawCoreDetail()
   end
 end
 
+function UI.blocksArmyDrag()
+  return UI.codexOpen or UI.coreDetailOpen or Game.mergeOffer
+    or Game.classOffer or Game.awakenOffer or Game.mode == "corepick"
+end
+
+function UI.beginDrag(x, y)
+  if not Game.armyEditable() or UI.blocksArmyDrag() then return false end
+  local u = Battle.unitAtPoint(x, y, 34)
+  if not u or not Game.isOnField(u) then return false end
+  UI.drag = {
+    unit = u,
+    sx = x, sy = y,
+    x = x, y = y,
+    moved = false,
+    wasSelected = Battle.selected == u,
+  }
+  Battle.select(u)
+  return true
+end
+
+function UI.pointerMove(x, y)
+  if not UI.drag then return end
+  UI.drag.x, UI.drag.y = x, y
+  local dx, dy = x - UI.drag.sx, y - UI.drag.sy
+  if dx * dx + dy * dy > 36 then UI.drag.moved = true end
+end
+
+function UI.endDrag(x, y)
+  local drag = UI.drag
+  UI.drag = nil
+  if not drag or not drag.unit then return nil end
+  local u = drag.unit
+  if not Game.armyEditable() or UI.blocksArmyDrag() then return nil end
+  local dx, dy = x - drag.sx, y - drag.sy
+  if not drag.moved and (dx * dx + dy * dy) < 64 then
+    if drag.wasSelected then Battle.clearSelect() end
+    return nil
+  end
+  local other = Battle.unitAtPoint(x, y, 34)
+  if other and other ~= u and Game.isOnField(other) then
+    Game.openMergeOffer(u, other)
+    return "merge"
+  end
+  if Battle.inDeploy(x, y) then
+    Battle.moveUnit(u, x, y)
+  end
+  return nil
+end
+
+function UI.drawDragGhost()
+  local drag = UI.drag
+  if not drag or not drag.moved or not drag.unit then return end
+  Sprites.drawEntity(drag.unit, drag.x, drag.y, { alpha = 0.72, noShadow = true })
+end
+
+function UI.drawMergeOffer()
+  UI.mergeHits = {}
+  UI.mergeCancel = nil
+  UI.mergePanel = nil
+  local offer = Game.mergeOffer
+  if not offer or not offer.keep or not offer.consumed then return end
+  local a, b = offer.consumed, offer.keep
+  love.graphics.setColor(0, 0, 0, 0.62)
+  love.graphics.rectangle("fill", 0, 0, T.W, T.H)
+  local w, h = 920, 460
+  local x = math.floor((T.W - w) * 0.5)
+  local y = math.floor((T.H - h) * 0.5)
+  UI.mergePanel = { x = x, y = y, w = w, h = h }
+  love.graphics.setColor(0, 0, 0, 0.4)
+  U.rr("fill", x + 6, y + 8, w, h, 16)
+  love.graphics.setColor(0.09, 0.10, 0.15, 0.98)
+  U.rr("fill", x, y, w, h, 16)
+  love.graphics.setLineWidth(2.2)
+  love.graphics.setColor(T.gold)
+  U.rr("line", x + 2, y + 2, w - 4, h - 4, 14)
+  love.graphics.setFont(Fonts.plaque)
+  love.graphics.setColor(T.goldLight)
+  love.graphics.printf("选择合成", x, y + 16, w, "center")
+  love.graphics.setFont(Fonts.body)
+  love.graphics.setColor(T.cream)
+  local who = "拖过来的「" .. Units.displayName(a) .. "」会被吸收。「"
+    .. Units.displayName(b) .. "」留下，保留兵种、转职和造型。"
+  love.graphics.printf(who, x + 40, y + 58, w - 80, "center")
+
+  local function bust(unit, px, py)
+    Sprites.drawPortraitUnit(unit, px, py, 48)
+    love.graphics.setFont(Fonts.smallB)
+    love.graphics.setColor(T.goldLight)
+    love.graphics.printf(Units.displayName(unit) .. "  " .. Units.levelLabel(unit), px - 20, py + 52, 88, "center")
+  end
+  bust(a, x + 70, y + 100)
+  love.graphics.setFont(Fonts.bodyB)
+  love.graphics.setColor(T.muted)
+  love.graphics.print("被吸收", x + 130, y + 112)
+  bust(b, x + w - 150, y + 100)
+  love.graphics.setFont(Fonts.bodyB)
+  love.graphics.setColor(T.goldLight)
+  love.graphics.print("留下", x + w - 230, y + 112)
+
+  local mx, my = love.mouse.getPosition()
+  local cards = {
+    {
+      id = "skill",
+      title = "技能合并",
+      lines = {
+        "把被吸收者的刻印交给留下的人。",
+        "不加对方的全部等级。",
+        "相同刻印升级，最高 5 级。栏里已有别的刻印时，折算为 1 级。",
+      },
+    },
+    {
+      id = "level",
+      title = "等级升级",
+      lines = {
+        "留下的人加上被吸收者的全部等级。",
+        "这次不加新刻印。",
+        "升到 6、14 级会选转职，30、60、90 级会选觉醒。",
+      },
+    },
+  }
+  local cardW, cardH = 400, 168
+  local gap = 24
+  local x0 = x + (w - (cardW * 2 + gap)) * 0.5
+  local y0 = y + 190
+  for i, card in ipairs(cards) do
+    local r = { x = x0 + (i - 1) * (cardW + gap), y = y0, w = cardW, h = cardH, id = card.id }
+    local hover = U.hit(mx, my, r)
+    love.graphics.setColor(hover and 0.16 or 0.08, hover and 0.14 or 0.09, hover and 0.10 or 0.13, 1)
+    U.rr("fill", r.x, r.y, r.w, r.h, 10)
+    love.graphics.setLineWidth(hover and 3 or 2)
+    love.graphics.setColor(hover and T.goldLight or T.gold)
+    U.rr("line", r.x + 1, r.y + 1, r.w - 2, r.h - 2, 10)
+    love.graphics.setFont(Fonts.heading)
+    love.graphics.setColor(T.goldLight)
+    love.graphics.printf(card.title, r.x + 16, r.y + 14, r.w - 32, "center")
+    love.graphics.setFont(Fonts.small)
+    love.graphics.setColor(T.cream)
+    local ty = r.y + 52
+    for _, line in ipairs(card.lines) do
+      love.graphics.printf(line, r.x + 18, ty, r.w - 36, "center")
+      ty = ty + 32
+    end
+    UI.mergeHits[#UI.mergeHits + 1] = r
+  end
+  local cb = { x = x + w * 0.5 - 50, y = y + h - 52, w = 100, h = 32 }
+  UI.mergeCancel = cb
+  local hover = U.hit(mx, my, cb)
+  love.graphics.setColor(hover and 0.40 or 0.22, hover and 0.24 or 0.16, hover and 0.16 or 0.12, 1)
+  U.rr("fill", cb.x, cb.y, cb.w, cb.h, 6)
+  love.graphics.setColor(hover and T.goldLight or T.gold)
+  U.rr("line", cb.x, cb.y, cb.w, cb.h, 6)
+  love.graphics.setFont(Fonts.smallB)
+  love.graphics.setColor(T.cream)
+  love.graphics.printf("取消", cb.x, cb.y + 8, cb.w, "center")
+end
+
 function UI.draw()
   UI.drawBackground()
   UI.drawTopBar()
@@ -1257,6 +1308,7 @@ function UI.draw()
   UI.drawButtons()
   UI.drawRoles()
   Battle.drawField()
+  UI.drawDragGhost()
   UI.drawBench()
   UI.drawStatPanel()
   UI.drawFloaters()
@@ -1265,6 +1317,7 @@ function UI.draw()
   UI.drawClassOffer()
   UI.drawAwakenOffer()
   UI.drawCoreOffer()
+  UI.drawMergeOffer()
   UI.drawCodex()
   UI.drawCoreDetail()
   UI.drawUpdate()
@@ -1362,6 +1415,26 @@ function UI.click(x, y)
     return "consume"
   end
 
+  if Game.mergeOffer then
+    if UI.mergeCancel and U.hit(x, y, UI.mergeCancel) then
+      Audio.play("click")
+      Game.closeMergeOffer()
+      return "consume"
+    end
+    for _, h in ipairs(UI.mergeHits) do
+      if U.hit(x, y, h) then
+        Audio.play("click")
+        Game.confirmMerge(h.id)
+        return "consume"
+      end
+    end
+    if not (UI.mergePanel and U.hit(x, y, UI.mergePanel)) then
+      Audio.play("click")
+      Game.closeMergeOffer()
+    end
+    return "consume"
+  end
+
   if Game.classOffer then
     if UI.classClose and U.hit(x, y, UI.classClose) then
       Audio.play("click")
@@ -1445,10 +1518,7 @@ function UI.click(x, y)
 
   for _, act in ipairs(UI.actionHits) do
     if U.hit(x, y, act) then
-      if act.id == "unplace" and Battle.selected then
-        Game.tryUnplace(Battle.selected)
-        Audio.play("click")
-      elseif act.id == "class" and Battle.selected then
+      if act.id == "class" and Battle.selected then
         Game.openClassOffer(Battle.selected)
         Audio.play("click")
       elseif act.id == "second" and Battle.selected then
@@ -1461,59 +1531,8 @@ function UI.click(x, y)
     end
   end
 
-  for _, b in ipairs(UI.benchHits) do
-    if b.merge and U.hit(x, y, b.merge) and b.item.count >= 2 then
-      Game.tryMerge(b.item.units[1], b.item.units[2])
-      return "consume"
-    end
-    if U.hit(x, y, b) then
-      local sample = b.item.units[1]
-      if Battle.selected and Battle.selected ~= sample then
-        local ok = select(1, Units.canMerge(Battle.selected, sample))
-        if ok then
-          -- If selected is in this same stack, merge two from the stack.
-          if Units.stackKey(Battle.selected) == b.item.key and b.item.count >= 2 then
-            local other = b.item.units[1]
-            if other == Battle.selected then other = b.item.units[2] end
-            Game.tryMerge(Battle.selected, other)
-          else
-            Game.tryMerge(Battle.selected, sample)
-          end
-          return "consume"
-        end
-      end
-      if Battle.selected == sample then
-        Battle.clearSelect()
-      else
-        Battle.select(sample)
-        Audio.play("click")
-      end
-      return "consume"
-    end
-  end
-
-  local fieldU = Battle.unitAtPoint(x, y, 34)
-  if fieldU then
-    if Battle.selected and Battle.selected ~= fieldU then
-      local ok = select(1, Units.canMerge(Battle.selected, fieldU))
-      if ok then
-        Game.tryMerge(Battle.selected, fieldU)
-        return "consume"
-      end
-    end
-    if Battle.selected == fieldU then
-      Battle.clearSelect()
-    else
-      Battle.select(fieldU)
-      Audio.play("click")
-    end
-    return "consume"
-  end
-
-  if Battle.inDeploy(x, y) then
-    if Battle.selected then
-      Game.tryPlaceAt(x, y)
-    end
+  if Battle.inDeploy(x, y) and not Battle.unitAtPoint(x, y, 34) then
+    if Battle.selected then Battle.clearSelect() end
     return "consume"
   end
 

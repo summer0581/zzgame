@@ -105,10 +105,11 @@ function Game.reset()
   Game.pendingCore = nil
   Game.classOffer = nil
   Game.awakenOffer = nil
+  Game.mergeOffer = nil
   Game.coreOffer = nil
   Game.mode = "recruit" -- recruit | battle | victory | defeat | corepick
   Game.lastBattleReward = 0
-  Game.message = "转动招募单位，在左侧布置区自由放置后迎战"
+  Game.message = "转动招募。中奖的士兵会直接出现在战场上"
   Battle.resetRun()
   Battle.prepare(1)
 end
@@ -139,7 +140,7 @@ end
 function Game.canFight()
   if Game.mode ~= "recruit" then return false, "现在不能迎战" end
   if Game.phase == "spinning" then return false, "请等待转盘停稳" end
-  if Battle.boardCount() <= 0 then return false, "请先把单位布置到左侧布置区" end
+  if Battle.boardCount() <= 0 then return false, "请先转动，让士兵出现在战场上" end
   return true
 end
 
@@ -341,7 +342,55 @@ function Game.removeFromBench(u)
   return false
 end
 
-function Game.tryMerge(a, b)
+function Game.armyEditable()
+  return Game.mode == "recruit" and not Battle.running
+    and Game.phase ~= "spinning" and Game.phase ~= "celebrating"
+    and not Game.classOffer and not Game.awakenOffer and not Game.mergeOffer
+    and not Game.coreOffer
+end
+
+function Game.deployFresh(u)
+  if not u or Battle.running then return false, "现在不能上场" end
+  if not Battle.canPlace() then return false, "阵地已满" end
+  Game.removeFromBench(u)
+  local d = T.deploy
+  local x = d.x + d.w * ((u.melee and 0.72) or 0.28)
+  local y = d.y + d.h * 0.55
+  local ok, err = Battle.placeAt(u, x, y)
+  if not ok then
+    Game.bench[#Game.bench + 1] = u
+    return false, err or "无法上场"
+  end
+  return true, u
+end
+
+function Game.openMergeOffer(consumed, keep)
+  if not Game.armyEditable() then return false, "现在不能合成" end
+  local ok, err = Units.canMerge(consumed, keep)
+  if not ok then
+    Game.message = err or "无法合成"
+    Audio.play("error")
+    return false, Game.message
+  end
+  Game.mergeOffer = { consumed = consumed, keep = keep }
+  Battle.select(keep)
+  return true
+end
+
+function Game.closeMergeOffer()
+  Game.mergeOffer = nil
+end
+
+function Game.confirmMerge(mode)
+  local offer = Game.mergeOffer
+  if not offer then return false, "没有待确认的合成" end
+  local consumed, keep = offer.consumed, offer.keep
+  Game.mergeOffer = nil
+  return Game.tryMerge(consumed, keep, mode)
+end
+
+function Game.tryMerge(a, b, mode)
+  mode = (mode == "skill") and "skill" or "level"
   if Game.mode ~= "recruit" or Battle.running then return false, "现在不能合成" end
   local ok, kind = Units.canMerge(a, b)
   if not ok then
@@ -351,7 +400,10 @@ function Game.tryMerge(a, b)
   end
   local keep, consumed = Units.pickKeep(a, b, kind)
   local consumedName = Units.displayName(consumed)
-  local _, report = Units.mergeInto(keep, consumed, kind)
+  local keepName = Units.displayName(keep)
+  local levelBefore = keep.level or 1
+  local imprintBefore = keep.imprint and keep.imprint.id
+  local _, report = Units.mergeInto(keep, consumed, mode)
   local offered = Game.offerNextGrowth(keep)
   if Game.isOnField(consumed) then
     Battle.removeUnit(consumed)
@@ -359,30 +411,38 @@ function Game.tryMerge(a, b)
     Game.removeFromBench(consumed)
   end
   Battle.select(keep)
-  local label = string.format(
-    "「%s」被吸收，「%s」留下，升至 %d 级",
-    consumedName,
-    Units.displayName(keep),
-    keep.level or 1
-  )
+  local label
+  if mode == "skill" then
+    label = string.format("技能合并：「%s」被吸收，「%s」留下", consumedName, keepName)
+    if report and report.action == "gain" then
+      label = string.format("%s，获得刻印「%s」%d 级", label, report.name, report.level or 1)
+    elseif report and report.action == "upgrade" then
+      label = string.format("%s，刻印「%s」升至 %d 级", label, report.name, report.level or 1)
+    elseif report and report.action == "capped" then
+      label = string.format("%s，刻印「%s」已满 %d 级", label, report.name, report.level or 5)
+    elseif report and report.action == "convert" then
+      label = string.format("%s，刻印栏已有「%s」，「%s」折算为 %d 级",
+        label, report.kept or "刻印", report.name, report.levels or 1)
+    elseif not imprintBefore and (not keep.imprint) then
+      label = label .. "，没有新的刻印"
+    end
+    if (keep.level or 1) == levelBefore then
+      label = label .. "。等级不变"
+    end
+  else
+    label = string.format(
+      "等级升级：「%s」被吸收，「%s」留下，升至 %d 级。这次不加新刻印",
+      consumedName, keepName, keep.level or 1
+    )
+  end
   if keep.x and consumed.x then
     Game.addFloater("被吸收", consumed.x, (consumed.y or 0) - 24, {1, 0.55, 0.45, 1})
     Game.addFloater("留下", keep.x, (keep.y or 0) - 36, {0.55, 1, 0.55, 1})
   end
-  if report and report.action == "gain" then
-    label = string.format("%s，获得「%s」%d 级", label, report.name, report.level or 1)
-  elseif report and report.action == "upgrade" then
-    label = string.format("%s，「%s」升至 %d 级", label, report.name, report.level or 1)
-  elseif report and report.action == "capped" then
-    label = string.format("%s，「%s」已满 %d 级", label, report.name, report.level or 5)
-  elseif report and report.action == "convert" then
-    label = string.format("%s，刻印栏已有「%s」，「%s」折算为 %d 级",
-      label, report.kept or "刻印", report.name, report.levels or 1)
-  end
   keep.lastImprintReport = report
   Game.message = label
   if not offered then
-    Game.banner(label, "ok", 2.4)
+    Game.banner(label, "ok", 2.6)
   end
   Audio.play("core")
   return true, keep
@@ -615,9 +675,19 @@ function Game.resolveSpin()
   local wins = Game.evaluate(Game.grid)
   Game.lastWins = wins
   local total = 0
+  local deployed, skipped = 0, 0
   for _, w in ipairs(wins) do
     total = total + w.payout
-    Game.recruit(w.symbol, 1)
+    local fresh = Game.recruit(w.symbol, 1)
+    for _, u in ipairs(fresh) do
+      local placed = Game.deployFresh(u)
+      if placed then
+        deployed = deployed + 1
+      else
+        skipped = skipped + 1
+        Game.removeFromBench(u)
+      end
+    end
   end
   Game.lastPayout = total
   Game.gold = Game.gold + total
@@ -651,7 +721,14 @@ function Game.resolveSpin()
       Game.freeSpins = Game.freeSpins + 1
       Game.banner("金牙：获得一次免费转动", "core", 2.6)
     end
-    Game.message = "共获得 " .. U.formatNum(total) .. " 金币"
+    if skipped > 0 then
+      Game.banner("阵地已满（最多 " .. T.fieldCap .. " 人），有 " .. skipped .. " 名士兵没有上场", "warn", 2.4)
+    end
+    if deployed > 0 then
+      Game.message = "新兵已出现在战场上。共获得 " .. U.formatNum(total) .. " 金币"
+    else
+      Game.message = "共获得 " .. U.formatNum(total) .. " 金币"
+    end
   else
     Game.phase = "idle"
     if Game.cores.clock then
@@ -659,7 +736,7 @@ function Game.resolveSpin()
       Game.banner("倒转时钟：下次消耗减半", "info", 1.8)
     end
     if Game.spinIndex >= Game.maxSpins then
-      Game.message = "本波转动已用完，请在布置区放置单位并迎战"
+      Game.message = "本波转动已用完。可以调整站位，或直接迎战"
     else
       Game.message = "未中奖"
     end
@@ -672,11 +749,11 @@ function Game.endCelebrate()
   if Game.phase == "celebrating" then
     Game.phase = "idle"
     if Game.spinIndex >= Game.maxSpins and Game.freeSpins <= 0 then
-      Game.message = "本波转动已用完，请在布置区放置单位并迎战"
+      Game.message = "本波转动已用完。可以调整站位，或直接迎战"
     elseif Game.freeSpins > 0 then
       Game.message = "可进行一次免费转动"
     else
-      Game.message = "继续转动，或把单位放到布置区后迎战"
+      Game.message = "可以继续转动，或拖动场上的士兵调整站位"
     end
   end
 end

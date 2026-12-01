@@ -205,6 +205,11 @@ function love.mousepressed(x, y, button)
   -- Convert from window pixels into the 1400x800 layout. Shake is only
   -- visual (canvas offset), so hit-testing uses un-shaken logical coords.
   x, y = Scale.toLogical(x, y)
+  if UI.beginDrag(x, y) then
+    UI.dragging = true
+    return
+  end
+  UI.dragging = false
   local act = UI.click(x, y)
   if act == "spin" then
     trySpin()
@@ -217,6 +222,18 @@ function love.mousepressed(x, y, button)
   end
 end
 
-function love.mousemoved()
+function love.mousereleased(x, y, button)
+  if button ~= 1 then return end
+  if not UI.dragging then return end
+  UI.dragging = false
+  x, y = Scale.toLogical(x, y)
+  UI.endDrag(x, y)
+end
+
+function love.mousemoved(x, y)
+  if UI.dragging and x and y then
+    x, y = Scale.toLogical(x, y)
+    UI.pointerMove(x, y)
+  end
   UI.cursor()
 end
