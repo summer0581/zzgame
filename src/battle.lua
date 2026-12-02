@@ -771,6 +771,7 @@ local function spawnProjectile(unit, target, dmg, extra)
     color = unit.color,
     symbol = unit.symbol,
     src = unit,
+    style = (unit.symbol == "mage") and "orb" or nil,
     slowMul = unit.slowMul,
     slowTime = unit.slowTime,
     alive = true,
@@ -781,6 +782,8 @@ local function spawnProjectile(unit, target, dmg, extra)
     if extra.slowMul then proj.slowMul = extra.slowMul end
     if extra.slowTime then proj.slowTime = extra.slowTime end
     if extra.aoe then proj.aoe = extra.aoe end
+    if extra.style then proj.style = extra.style end
+    if extra.delay then proj.delay = extra.delay end
   end
   Battle.projectiles[#Battle.projectiles + 1] = proj
 end
@@ -1016,6 +1019,11 @@ local function castActive(unit)
   local color = unit.color or {1, 0.85, 0.3, 1}
   addFx("skill", unit.x, unit.y - 64, {1, 0.92, 0.45, 1}, a.name)
   unit.lastSkill = a.name
+  if unit.symbol == "mage" then
+    Sprites.play(unit, "staff", true)
+    local ice = unit.classId == "frost" or unit.classId == "blizzard" or unit.classId == "frostgun"
+    addFx("spell", unit.x, unit.y - 30, nil, nil, { spell = "cast", tint = ice and "ice" or "fire", life = 0.36 })
+  end
 
   if kind == "guard" or kind == "shelter" then
     unit.guardT = a.dur or 2.2
@@ -1114,9 +1122,14 @@ local function castActive(unit)
     local count = a.count or 3
     local used = {}
     local shots = 0
+    local mageShot = unit.symbol == "mage"
     local function launch(e, ratio)
       if not e then return end
-      spawnProjectile(unit, e, unit.atk * power * (ratio or 1), a.pierce and { } or nil)
+      local extra = nil
+      if mageShot then
+        extra = { style = "cinder", delay = shots * 0.16 }
+      end
+      spawnProjectile(unit, e, unit.atk * power * (ratio or 1), extra)
       shots = shots + 1
     end
     launch(target, 1)
@@ -1161,9 +1174,9 @@ local function castActive(unit)
     if unit.melee then
       hurtEnemy(aim, dmg, unit)
     else
-      spawnProjectile(unit, aim, dmg, {
-        slowMul = a.slowMul, slowTime = a.slowTime,
-      })
+      local extra = { slowMul = a.slowMul, slowTime = a.slowTime }
+      if unit.symbol == "mage" then extra.style = "frostlance" end
+      spawnProjectile(unit, aim, dmg, extra)
     end
     return true
   end
@@ -1171,7 +1184,20 @@ local function castActive(unit)
   if kind == "nova" then
     local x, y = target.x, target.y
     local radius = a.radius or 90
-    addFx("ring", x, y, color, nil, { r = 8, grow = radius * 0.65 })
+    if unit.symbol == "mage" then
+      local spell = "blaze"
+      if unit.classId == "frost" then spell = "frostnova"
+      elseif unit.classId == "blizzard" then spell = "blizzard"
+      elseif unit.classId == "core" then spell = "core" end
+      local life = (spell == "blizzard" and 1.05) or (spell == "core" and 0.7) or 0.55
+      addFx("spell", x, y, nil, nil, {
+        spell = spell,
+        radius = math.min(radius * 0.5, 96),
+        life = life,
+      })
+    else
+      addFx("ring", x, y, color, nil, { r = 8, grow = radius * 0.65 })
+    end
     for _, e in ipairs(enemiesIn(x, y, radius)) do
       hurtEnemy(e, unit.atk * power, unit)
       if a.slowTime then
@@ -1610,8 +1636,19 @@ function Battle.update(dt)
       local dx, dy = t.x - p.x, t.y - p.y
       local dist = math.sqrt(dx * dx + dy * dy)
       local step = p.speed * dt
-      if dist <= step + 6 then
+      if (p.delay or 0) > 0 then
+        p.delay = p.delay - dt
+      elseif dist <= step + 6 then
         hurtEnemy(t, p.damage, p.src)
+        if p.style == "frostlance" then
+          addFx("spell", t.x, t.y - 8, nil, nil, { spell = "icehit", life = 0.34 })
+        elseif p.style == "fireball" then
+          addFx("spell", t.x, t.y - 8, nil, nil, { spell = "firehit", life = 0.4 })
+        elseif p.style == "cinder" then
+          addFx("spell", t.x, t.y - 8, nil, nil, { spell = "firehit", small = true, life = 0.28 })
+        elseif p.style == "orb" then
+          addFx("spell", t.x, t.y - 8, nil, nil, { spell = "orbhit", life = 0.22 })
+        end
         if p.aoe and p.aoe > 0 then
           for _, e in ipairs(Battle.enemies) do
             if e.alive and e ~= t then
@@ -1627,7 +1664,11 @@ function Battle.update(dt)
               hurtEnemy(e, p.damage * (p.imprintSplashRatio or 0.3), p.src)
             end
           end
-          addFx("ring", t.x, t.y, {0.72, 0.42, 1, 1}, nil, { r = 6, grow = (p.imprintSplashR or 20) * 0.35 })
+          addFx("spell", t.x, t.y, nil, nil, {
+            spell = "splash",
+            radius = math.min(p.imprintSplashR or 28, 46),
+            life = 0.42,
+          })
         end
         table.remove(Battle.projectiles, i)
       else
@@ -1875,6 +1916,11 @@ function Battle.drawField()
     return a.y < b.y
   end)
   for _, a in ipairs(actors) do a.draw() end
+  for _, fx in ipairs(Battle.fx) do
+    if fx.kind == "spell" and fx.life and fx.life > 0 then
+      Sprites.drawSpell(fx, fx.age / fx.life)
+    end
+  end
   for _, a in ipairs(actors) do
     if a.bar then a.bar() end
   end
@@ -1909,6 +1955,8 @@ function Battle.drawField()
       love.graphics.setLineWidth(2)
       love.graphics.setColor(fx.color[1], fx.color[2], fx.color[3], 0.85 * a)
       love.graphics.circle("line", fx.x, fx.y, (fx.r or 12) + tt * (fx.grow or 24))
+    elseif fx.kind == "spell" then
+      -- Drawn under the health bars so a big ring does not hide them.
     elseif fx.kind == "wave" then
       local dir = fx.dir or 1
       local len = (fx.len or 120) * (0.35 + tt * 0.65)

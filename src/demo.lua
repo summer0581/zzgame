@@ -105,6 +105,10 @@ function Demo.detect(argv)
       Demo.shotsV111 = true
       return true
     end
+    if a == "--shots-v120" then
+      Demo.shotsV120 = true
+      return true
+    end
   end
   return false
 end
@@ -259,6 +263,10 @@ function Demo.start()
     Demo.state = "v111_full"
     Demo.t = 0
     print("[demo] capturing v0.11.1 full-field shots")
+  elseif Demo.shotsV120 then
+    Demo.state = "v120_basic"
+    Demo.t = 0
+    print("[demo] capturing v0.12.0 mage spell shots")
   elseif Demo.shotsV071 or Demo.shotsV072 then
     Demo.state = "v071_compare"
     Demo.t = 0
@@ -1078,10 +1086,10 @@ local function runSelftest()
     end
   end
 
-  if Version.string ~= "0.11.1" then
-    fail("version should be 0.11.1, got " .. tostring(Version.string))
+  if Version.string ~= "0.12.0" then
+    fail("version should be 0.12.0, got " .. tostring(Version.string))
   else
-    ok("version string is 0.11.1")
+    ok("version string is 0.12.0")
   end
 
   do
@@ -1689,6 +1697,112 @@ local function runSelftest()
     Updater._overrideDir = nil
     Updater.installDir = Updater.resolveInstallDir()
     Updater.debugClearPrompt()
+  end
+
+  do
+    local function spellOf()
+      for _, f in ipairs(Battle.fx) do
+        if f.kind == "spell" and f.spell and f.spell ~= "cast" then return f.spell end
+      end
+      return nil
+    end
+    local function setupMage(classId, tier)
+      Battle.resetRun()
+      Battle.running = true
+      Battle.intro = 0
+      Battle.queue = {}
+      Battle.outcome = nil
+      Battle.fx = {}
+      Battle.projectiles = {}
+      local u = Units.newRecord("mage", {
+        level = classId and 8 or 1,
+        classId = classId,
+        classTier = tier or (classId and 1 or 0),
+      })
+      Units.applyStats(u)
+      u.x, u.y = 480, 420
+      u.alive = true
+      u.cd = 0
+      u.skillCd = 99
+      u.range = 900
+      u.pending = nil
+      u.hits = 0
+      local e = {
+        alive = true, x = 760, y = 420, hp = 4000, maxHp = 4000,
+        atk = 1, kind = "slime", color = {1, 0.3, 0.2, 1},
+      }
+      Battle.units = { u }
+      Battle.enemies = { e }
+      u.target = e
+      return u, e
+    end
+    local basic = setupMage(nil)
+    for _ = 1, 40 do
+      basic.cd = 0
+      Battle.update(0.05)
+      if #Battle.projectiles > 0 then break end
+    end
+    local shot = Battle.projectiles[1]
+    if not shot or shot.style ~= "orb" then
+      fail("mage basic attack should be a small orb, style=" .. tostring(shot and shot.style))
+    else
+      ok("法师普攻是小法球，不是技能弹道")
+    end
+    Battle.running = false
+
+    local frost = setupMage("frost", 1)
+    frost.skillCd = 0
+    local n0 = #Battle.projectiles
+    if not Battle.castActive(frost) or spellOf() ~= "frostnova" or #Battle.projectiles ~= n0 then
+      fail("冰霜环 should be a ground spell, got " .. tostring(spellOf()))
+    else
+      ok("冰霜环是地面冰环，不是普攻法球")
+    end
+    local blaze = setupMage("blaze", 1)
+    if not Battle.castActive(blaze) or spellOf() ~= "blaze" then
+      fail("炎爆 should be a fire burst, got " .. tostring(spellOf()))
+    else
+      ok("炎爆是火焰爆发")
+    end
+    local storm = setupMage("blizzard", 2)
+    if not Battle.castActive(storm) or spellOf() ~= "blizzard" then
+      fail("暴风雪 should be its own storm, got " .. tostring(spellOf()))
+    else
+      ok("暴风雪和冰环不是同一种画面")
+    end
+    local core = setupMage("core", 2)
+    if not Battle.castActive(core) or spellOf() ~= "core" then
+      fail("熔核爆发 should be its own burst, got " .. tostring(spellOf()))
+    else
+      ok("熔核爆发和炎爆不是同一种画面")
+    end
+    local lance = setupMage("frostgun", 2)
+    Battle.projectiles = {}
+    Battle.fx = {}
+    if not Battle.castActive(lance) or not Battle.projectiles[1] or Battle.projectiles[1].style ~= "frostlance" then
+      fail("霜枪 should be an ice lance, style=" .. tostring(Battle.projectiles[1] and Battle.projectiles[1].style))
+    else
+      ok("霜枪是冰枪弹道，不是法球")
+    end
+    local cinder = setupMage("cinder", 2)
+    Battle.projectiles = {}
+    if not Battle.castActive(cinder) or #Battle.projectiles < 2 then
+      fail("连珠火 should throw more than one bolt, got " .. tostring(#Battle.projectiles))
+    else
+      local delayed = false
+      local allCinder = true
+      for _, p in ipairs(Battle.projectiles) do
+        if p.style ~= "cinder" then allCinder = false end
+        if (p.delay or 0) > 0 then delayed = true end
+      end
+      if not allCinder or not delayed then
+        fail("连珠火 bolts should be staggered cinders")
+      else
+        ok("连珠火是两段错开的火球")
+      end
+    end
+    Battle.running = false
+    Battle.resetRun()
   end
 
   if #Demo.failures == 0 then
@@ -2657,8 +2771,133 @@ local function updateV111(dt)
   end
 end
 
+local function poseMageShot(classId, tier)
+  Game.reset()
+  Game.bench = {}
+  Battle.resetRun()
+  UI.codexOpen = false
+  UI.coreDetailOpen = false
+  Game.classOffer = nil
+  Game.awakenOffer = nil
+  Game.mergeOffer = nil
+  Game.banners = {}
+  Game.floaters = {}
+  local u = Game.recruit("mage", 1, {
+    level = classId and 8 or 1,
+    classId = classId,
+    classTier = tier or (classId and 1 or 0),
+  })[1]
+  Game.removeFromBench(u)
+  u.x = T.field.x + 180
+  u.y = T.field.y + T.field.h * 0.62
+  u.homeX, u.homeY = u.x, u.y
+  u.alive = true
+  u.removed = false
+  u.facing = "E"
+  u.anim = "staff"
+  u.animT = 0.12
+  Battle.units = { u }
+  Battle.running = true
+  Battle.intro = 0
+  Battle.queue = {}
+  Battle.outcome = nil
+  Battle.fx = {}
+  Battle.projectiles = {}
+  local e = {
+    alive = true, x = u.x + 280, y = u.y, hp = 800, maxHp = 800,
+    atk = 1, kind = "slime", color = {0.85, 0.3, 0.25, 1},
+    name = "小兵",
+  }
+  Battle.enemies = { e }
+  u.target = e
+  u.range = 900
+  u.cd = 0
+  u.skillCd = 99
+  return u, e
+end
+
+local function holdSpellMid()
+  for _, f in ipairs(Battle.fx) do
+    if f.kind == "spell" and f.spell ~= "cast" and f.life then
+      f.age = f.life * 0.45
+    end
+  end
+end
+
+local function updateV120(dt)
+  Demo.t = Demo.t + dt
+  local s = Demo.state
+  if s == "v120_basic" and Demo.t >= 0.05 then
+    local u = poseMageShot(nil)
+    for _ = 1, 50 do
+      u.cd = 0
+      u.skillCd = 99
+      Battle.update(0.04)
+      if #Battle.projectiles > 0 then break end
+    end
+    if Battle.projectiles[1] then
+      local p = Battle.projectiles[1]
+      local e = p.target
+      p.x = (u.x + e.x) * 0.5
+      p.y = (u.y + e.y) * 0.5 - 20
+    end
+    Battle.running = false
+    Game.message = "法师普通攻击"
+    Demo.state = "v120_basic_shot"
+    Demo.t = 0
+  elseif s == "v120_basic_shot" and Demo.t >= 0.3 then
+    Demo.request("v120-basic.png")
+    Demo.state = "v120_frost"
+    Demo.t = 0
+  elseif s == "v120_frost" and Demo.t >= 0.05 then
+    local u = poseMageShot("frost", 1)
+    Battle.castActive(u)
+    holdSpellMid()
+    Battle.running = false
+    Game.message = "冰霜环"
+    Demo.state = "v120_frost_shot"
+    Demo.t = 0
+  elseif s == "v120_frost_shot" and Demo.t >= 0.3 then
+    Demo.request("v120-frost.png")
+    Demo.state = "v120_fire"
+    Demo.t = 0
+  elseif s == "v120_fire" and Demo.t >= 0.05 then
+    local u = poseMageShot("blaze", 1)
+    Battle.castActive(u)
+    holdSpellMid()
+    Battle.running = false
+    Game.message = "炎爆"
+    Demo.state = "v120_fire_shot"
+    Demo.t = 0
+  elseif s == "v120_fire_shot" and Demo.t >= 0.3 then
+    Demo.request("v120-fire.png")
+    Demo.state = "v120_storm"
+    Demo.t = 0
+  elseif s == "v120_storm" and Demo.t >= 0.05 then
+    local u = poseMageShot("blizzard", 2)
+    Battle.castActive(u)
+    holdSpellMid()
+    Battle.running = false
+    Game.message = "暴风雪"
+    Demo.state = "v120_storm_shot"
+    Demo.t = 0
+  elseif s == "v120_storm_shot" and Demo.t >= 0.3 then
+    Demo.request("v120-storm.png")
+    Demo.state = "v120_done"
+    Demo.t = 0
+  elseif s == "v120_done" and Demo.t >= 0.3 and not Demo.pending then
+    Demo.done = true
+    print("[demo] v0.12.0 shots done")
+    love.event.quit()
+  end
+end
+
 function Demo.update(dt)
   if not Demo.enabled or Demo.done then return end
+  if Demo.shotsV120 then
+    updateV120(dt)
+    return
+  end
   if Demo.shotsV111 then
     updateV111(dt)
     return

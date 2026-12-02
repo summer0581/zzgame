@@ -465,6 +465,47 @@ function Sprites.drawPortrait(id, x, y, size)
 end
 
 function Sprites.drawProjectile(p)
+  if p.style == "orb" or p.style == "frostlance" or p.style == "fireball" or p.style == "cinder"
+      or (p.symbol == "mage" and not p.style) then
+    local x = math.floor(p.x + 0.5)
+    local y = math.floor(p.y + 0.5)
+    local ang = 0
+    if p.target and p.target.x and p.target.y then
+      ang = math.atan2(p.target.y - p.y, p.target.x - p.x)
+    end
+    local dx, dy = math.cos(ang), math.sin(ang)
+    local style = p.style or "orb"
+    if style == "frostlance" then
+      love.graphics.setColor(0.55, 0.9, 1, 1)
+      for i = 0, 6 do
+        local w = 6 - i
+        love.graphics.rectangle("fill", math.floor(x - dx * i * 3), math.floor(y - dy * i * 3) - 1, math.max(2, w), 2)
+      end
+      love.graphics.setColor(0.95, 1, 1, 1)
+      love.graphics.rectangle("fill", x - 1, y - 2, 3, 4)
+    elseif style == "fireball" or style == "cinder" then
+      local big = style == "fireball"
+      local s = big and 8 or 5
+      love.graphics.setColor(0.85, 0.2, 0.02, 0.9)
+      love.graphics.rectangle("fill", x - s, y - s, s * 2, s * 2)
+      love.graphics.setColor(1, 0.62, 0.12, 1)
+      love.graphics.rectangle("fill", x - s + 2, y - s + 2, s * 2 - 4, s * 2 - 4)
+      love.graphics.setColor(1, 0.95, 0.7, 1)
+      love.graphics.rectangle("fill", x - 1, y - 1, 3, 3)
+      love.graphics.setColor(1, 0.35, 0.05, 0.75)
+      for i = 1, 3 do
+        love.graphics.rectangle("fill", math.floor(x - dx * i * 5), math.floor(y - dy * i * 5), 2, 2)
+      end
+    else
+      love.graphics.setColor(0.45, 0.28, 0.85, 0.9)
+      love.graphics.rectangle("fill", x - 3, y - 3, 6, 6)
+      love.graphics.setColor(0.82, 0.72, 1, 1)
+      love.graphics.rectangle("fill", x - 1, y - 1, 2, 2)
+      love.graphics.setColor(0.55, 0.35, 1, 0.45)
+      love.graphics.rectangle("fill", math.floor(x - dx * 6), math.floor(y - dy * 6), 2, 2)
+    end
+    return
+  end
   local img = Sprites.arrow
   if p.symbol == "mage" then
     img = Sprites.orb
@@ -488,6 +529,100 @@ function Sprites.drawProjectile(p)
   if p.symbol == "mage" then s = 2 end
   if p.symbol == "joker" then s = 2 end
   love.graphics.draw(img, x, y, ang, s, s, img:getWidth() * 0.5, img:getHeight() * 0.5)
+end
+
+function Sprites.drawSpell(fx, tt)
+  tt = math.max(0, math.min(1, tt or 0))
+  local a = 1 - tt
+  local spell = fx.spell
+  local R = fx.radius or 48
+  local x, y = math.floor(fx.x + 0.5), math.floor(fx.y + 0.5)
+  if spell == "frostnova" then
+    local rad = 12 + tt * R
+    for i = 0, 17 do
+      local ang = i / 18 * math.pi * 2
+      love.graphics.setColor(0.62, 0.92, 1, a)
+      love.graphics.rectangle("fill", math.floor(x + math.cos(ang) * rad), math.floor(y + math.sin(ang) * rad * 0.5), 3, 3)
+    end
+    for i = 0, 5 do
+      local ang = i / 6 * math.pi * 2
+      local px = math.floor(x + math.cos(ang) * rad * 0.65)
+      local py = math.floor(y + math.sin(ang) * rad * 0.32)
+      love.graphics.setColor(0.9, 1, 1, a)
+      love.graphics.rectangle("fill", px, py - 8, 2, 8)
+    end
+  elseif spell == "blizzard" then
+    local rad = R * (0.7 + 0.15 * math.sin(tt * 8))
+    for ring = 1, 3 do
+      local rr = rad * ring / 3
+      for i = 0, 13 do
+        local ang = i / 14 * math.pi * 2 + tt * (ring == 2 and -3 or 2)
+        local px = math.floor(x + math.cos(ang) * rr)
+        local py = math.floor(y + math.sin(ang) * rr * 0.48 + ((tt * 20 + ring * 4) % 12))
+        love.graphics.setColor(0.75, 0.88, 1, a * 0.85)
+        love.graphics.rectangle("fill", px, py, 2, 2)
+      end
+    end
+  elseif spell == "blaze" then
+    local rad = 10 + tt * R
+    for i = 0, 13 do
+      local ang = i / 14 * math.pi * 2
+      local px = math.floor(x + math.cos(ang) * rad)
+      local py = math.floor(y + math.sin(ang) * rad * 0.5)
+      local h = 5 + (i % 3) * 4
+      love.graphics.setColor(1, 0.28 + (i % 2) * 0.35, 0.04, a)
+      love.graphics.rectangle("fill", px, py - h, 3, h)
+    end
+    love.graphics.setColor(1, 0.85, 0.3, a)
+    love.graphics.rectangle("fill", x - 3, y - 3, 6, 6)
+  elseif spell == "core" then
+    local rad = 14 + tt * R
+    love.graphics.setColor(1, 0.9, 0.45, a)
+    love.graphics.rectangle("fill", x - 5, y - 5, 10, 10)
+    for i = 0, 15 do
+      local ang = i / 16 * math.pi * 2
+      local px = math.floor(x + math.cos(ang) * rad)
+      local py = math.floor(y + math.sin(ang) * rad * 0.5)
+      love.graphics.setColor(1, 0.22, 0.04, a)
+      love.graphics.rectangle("fill", px, py, 4, 4)
+      love.graphics.setColor(1, 0.55, 0.08, a * 0.9)
+      love.graphics.rectangle("fill", math.floor(x + math.cos(ang) * rad * 0.45), math.floor(y + math.sin(ang) * rad * 0.22), 2, 2)
+    end
+  elseif spell == "orbhit" then
+    local rad = 3 + tt * 8
+    love.graphics.setColor(0.7, 0.5, 1, a)
+    love.graphics.rectangle("fill", x - rad, y - 1, rad * 2, 2)
+    love.graphics.rectangle("fill", x - 1, y - rad, 2, rad * 2)
+  elseif spell == "icehit" then
+    for i = 0, 5 do
+      local ang = i / 6 * math.pi * 2
+      local len = 5 + tt * 16
+      love.graphics.setColor(0.75, 0.98, 1, a)
+      love.graphics.rectangle("fill", math.floor(x + math.cos(ang) * len), math.floor(y + math.sin(ang) * len), 3, 3)
+    end
+  elseif spell == "firehit" then
+    local rad = (fx.small and 5 or 9) + tt * (fx.small and 10 or 20)
+    for i = 0, 7 do
+      local ang = i / 8 * math.pi * 2 + tt
+      love.graphics.setColor(1, 0.38, 0.05, a)
+      love.graphics.rectangle("fill", math.floor(x + math.cos(ang) * rad), math.floor(y + math.sin(ang) * rad), 3, 3)
+    end
+    love.graphics.setColor(1, 0.92, 0.5, a)
+    love.graphics.rectangle("fill", x - 2, y - 2, 4, 4)
+  elseif spell == "splash" then
+    local rad = 8 + tt * R
+    for i = 0, 7 do
+      local ang = i / 8 * math.pi * 2
+      love.graphics.setColor(0.62, 0.32, 1, a)
+      love.graphics.rectangle("fill", math.floor(x + math.cos(ang) * rad), math.floor(y + math.sin(ang) * rad * 0.55), 3, 3)
+    end
+  elseif spell == "cast" then
+    local ice = fx.tint == "ice"
+    for i = 0, 4 do
+      love.graphics.setColor(ice and 0.65 or 1, ice and 0.95 or 0.45, ice and 1 or 0.08, a)
+      love.graphics.rectangle("fill", x - 8 + i * 4, math.floor(y - tt * 20 - i * 3), 2, 2)
+    end
+  end
 end
 
 function Sprites.drawHitSpark(x, y, t)
