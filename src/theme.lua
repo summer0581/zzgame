@@ -48,14 +48,22 @@ function T.compute()
   T.gridW = gridW
   T.gridH = gridH
   T.gridX = T.left.x + (T.left.w - gridW) * 0.5
-  T.gridY = 112
+  -- Room above the window for an up-arrow band, and room below for
+  -- down arrows, a caption, and two-line buttons. The class legend is gone.
+  T.gridY = 136
+  T.arrowUp = { y = T.gridY - 38, h = 30 }
+  T.arrowDown = { y = T.gridY + T.gridH + 12, h = 40 }
+  T.nudgeCaptionY = T.arrowDown.y + T.arrowDown.h + 14
+  T.cabinetTop = 72
+  T.cabinetBottom = T.arrowDown.y + T.arrowDown.h + 6
 
-  local btnY = T.gridY + T.gridH + 56
-  T.spinBtn  = {x = T.left.x + 14,  y = btnY, w = 196, h = 64}
-  T.fightBtn = {x = T.left.x + 218, y = btnY, w = 192, h = 64}
+  local btnH = 92
+  local btnY = T.nudgeCaptionY + 28
+  T.spinBtn  = {x = T.left.x + 14,  y = btnY, w = 196, h = btnH}
+  T.fightBtn = {x = T.left.x + 218, y = btnY, w = 192, h = btnH}
   -- 下一波 / 重新开始 sit in the same slot as 迎战 during those modes,
   -- and also as large overlay buttons.
-  T.waveBtn    = {x = T.left.x + 218, y = btnY, w = 192, h = 64}
+  T.waveBtn    = {x = T.left.x + 218, y = btnY, w = 192, h = btnH}
   T.restartBtn = {x = T.W * 0.5 - 110, y = T.H * 0.5 + 48, w = 220, h = 56}
   T.nextBtn    = {x = T.W * 0.5 - 110, y = T.H * 0.5 + 48, w = 220, h = 56}
 

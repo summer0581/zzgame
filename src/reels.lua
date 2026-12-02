@@ -176,9 +176,9 @@ end
 
 function Reels.drawCabinet()
   local x = T.left.x + 8
-  local y = 72
+  local y = T.cabinetTop or 72
   local w = T.left.w - 16
-  local h = (T.gridY + T.gridH + 48) - y
+  local h = (T.cabinetBottom or (T.gridY + T.gridH + 48)) - y
   love.graphics.setColor(0, 0, 0, 0.45)
   px(x + 8, y + 8, w, h)
   love.graphics.setColor(0.78, 0.36, 0.08, 1)
@@ -197,13 +197,17 @@ function Reels.drawCabinet()
   love.graphics.printf("转运", x, y + 4, w, "center")
 
   local boost = (Game.winFx or 0) > 0.05 or Game.phase == "celebrating"
-  for i = 0, 8 do
-    local bx = x + 22 + i * ((w - 52) / 8)
-    bulb(bx, y + 46, i, boost)
-    bulb(bx, y + h - 22, i + 2, boost)
+  local topBulbY = y + 20
+  if not T.arrowUp or topBulbY + 8 <= T.arrowUp.y - 2 then
+    for i = 0, 8 do
+      local bx = x + 22 + i * ((w - 52) / 8)
+      bulb(bx, topBulbY, i, boost)
+    end
   end
-  for i = 0, 5 do
-    local by = y + 64 + i * 42
+  local sideTop = (T.arrowUp and (T.arrowUp.y + T.arrowUp.h + 6)) or (T.gridY + 8)
+  local sideBot = T.gridY + T.gridH - 8
+  for i = 0, 4 do
+    local by = sideTop + i * math.max(8, (sideBot - sideTop) / 4)
     bulb(x + 16, by, i + 1, boost)
     bulb(x + w - 24, by, i + 4, boost)
   end
@@ -245,13 +249,15 @@ function Reels.rebuildHits()
     local x = T.cellRect(c, 1)
     local cx = x + T.cell * 0.5
     if can then
+      local dw, dh = 58, T.arrowDown.h
       Reels.hits[#Reels.hits + 1] = {
-        x = cx - 22, y = T.gridY + T.gridH + 4, w = 44, h = 28,
+        x = cx - dw * 0.5, y = T.arrowDown.y, w = dw, h = dh,
         col = c, dir = 1, kind = "nudge",
       }
       if both then
+        local uw, uh = 58, T.arrowUp.h
         Reels.hits[#Reels.hits + 1] = {
-          x = cx - 22, y = T.gridY - 20, w = 44, h = 20,
+          x = cx - uw * 0.5, y = T.arrowUp.y, w = uw, h = uh,
           col = c, dir = -1, kind = "nudge",
         }
       end
@@ -286,25 +292,25 @@ local function arrowPlate(x, y, w, h, edge)
 end
 
 local function arrowDown(x, y, w, h, hot)
-  arrowPlate(x, y, w, h, hot and {1, 0.95, 0.45} or {1, 0.92, 0.72})
-  love.graphics.setColor(hot and 1 or 1, hot and 0.98 or 0.97, hot and 0.35 or 0.82, 1)
-  local ox = x + math.floor((w - 32) * 0.5)
-  local oy = y + 5
-  px(ox + 12, oy, 8, 6)
-  px(ox + 6, oy + 6, 20, 5)
-  px(ox, oy + 11, 32, 5)
-  px(ox + 10, oy + 16, 12, 4)
+  arrowPlate(x, y, w, h, hot and {1, 1, 0.55} or {1, 0.96, 0.75})
+  love.graphics.setColor(1, 0.98, 0.86, 1)
+  local ox = x + math.floor((w - 36) * 0.5)
+  local oy = y + math.floor((h - 24) * 0.5)
+  px(ox + 14, oy, 8, 6)
+  px(ox + 8, oy + 6, 20, 5)
+  px(ox + 2, oy + 11, 32, 5)
+  px(ox + 12, oy + 16, 12, 6)
 end
 
 local function arrowUp(x, y, w, h, hot)
-  arrowPlate(x, y, w, h, hot and {0.7, 0.95, 1} or {0.85, 0.95, 1})
-  love.graphics.setColor(hot and 0.55 or 0.75, hot and 0.95 or 0.98, 1, 1)
-  local ox = x + math.floor((w - 32) * 0.5)
-  local oy = y + 4
-  px(ox + 10, oy, 12, 4)
-  px(ox, oy + 4, 32, 5)
-  px(ox + 6, oy + 9, 20, 5)
-  px(ox + 12, oy + 14, 8, 5)
+  arrowPlate(x, y, w, h, hot and {0.75, 0.95, 1} or {0.9, 0.97, 1})
+  love.graphics.setColor(0.75, 0.96, 1, 1)
+  local ox = x + math.floor((w - 36) * 0.5)
+  local oy = y + math.floor((h - 22) * 0.5)
+  px(ox + 12, oy, 12, 5)
+  px(ox + 2, oy + 5, 32, 5)
+  px(ox + 8, oy + 10, 20, 5)
+  px(ox + 14, oy + 15, 8, 6)
 end
 
 function Reels.drawNudgeChrome()
@@ -324,14 +330,14 @@ function Reels.drawNudgeChrome()
       love.graphics.print(on and "锁" or "开", h.x + 1, h.y)
     end
   end
-  love.graphics.setFont(Fonts.tiny)
-  love.graphics.setColor(1, 0.9, 0.55, 1)
+  love.graphics.setFont(Fonts.smallB)
+  love.graphics.setColor(1, 0.94, 0.72, 1)
   local label = "剩余微调 " .. tostring(Game.nudges or 0) .. " 次   1/2/3 向下"
   if Game.cores and Game.cores.bothway then
     label = label .. "   A/S/D 向上"
   end
   if Game.forceWinNudge then label = label .. "  终拨" end
-  love.graphics.printf(label, T.left.x + 8, T.gridY + T.gridH + 34, T.left.w - 16, "center")
+  love.graphics.printf(label, T.left.x + 8, T.nudgeCaptionY, T.left.w - 16, "center")
 end
 
 function Reels.drawSparks()

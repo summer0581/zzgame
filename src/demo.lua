@@ -137,6 +137,10 @@ function Demo.detect(argv)
       Demo.shotsV180 = true
       return true
     end
+    if a == "--shots-v181" then
+      Demo.shotsV181 = true
+      return true
+    end
   end
   return false
 end
@@ -325,6 +329,10 @@ function Demo.start()
     Demo.state = "v180_idle"
     Demo.t = 0
     print("[demo] capturing v0.18.0 cabinet, nudge and rarity shots")
+  elseif Demo.shotsV181 then
+    Demo.state = "v181_idle"
+    Demo.t = 0
+    print("[demo] capturing v0.18.1 reel layout shots")
   elseif Demo.shotsV071 or Demo.shotsV072 then
     Demo.state = "v071_compare"
     Demo.t = 0
@@ -1265,10 +1273,27 @@ local function runSelftest()
     end
   end
 
-  if Version.string ~= "0.18.0" then
-    fail("version should be 0.18.0, got " .. tostring(Version.string))
+  if Version.string ~= "0.18.1" then
+    fail("version should be 0.18.1, got " .. tostring(Version.string))
   else
-    ok("version string is 0.18.0")
+    ok("version string is 0.18.1")
+  end
+  if not T.arrowDown or not T.nudgeCaptionY
+      or T.nudgeCaptionY < T.arrowDown.y + T.arrowDown.h + 8 then
+    fail("微调说明和向下箭头叠在一起")
+  elseif T.spinBtn.y < T.nudgeCaptionY + 16 then
+    fail("按钮盖住了微调说明")
+  else
+    local Fonts = require "src.fonts"
+    local labelH = Fonts.button:getHeight()
+    local subH = Fonts.smallB:getHeight()
+    if T.spinBtn.h < labelH + subH + 28 then
+      fail("转动按钮装不下标题和副标题")
+    elseif UI.drawRoles then
+      fail("兵种作用不该再画在左侧")
+    else
+      ok("箭头、说明和按钮各占一行，左侧没有兵种作用")
+    end
   end
 
   do
@@ -4351,6 +4376,58 @@ local function updateV170(dt)
   end
 end
 
+local function updateV181(dt)
+  Demo.t = Demo.t + dt
+  local s = Demo.state
+  if s == "v181_idle" and Demo.t >= 0.15 then
+    Game.reset()
+    Game.gold = 8000
+    Game.phase = "idle"
+    Game.mode = "recruit"
+    Game.nudges = 1
+    Game.cores = {}
+    Game.message = ""
+    Demo.state = "v181_idle_shot"
+    Demo.t = 0
+  elseif s == "v181_idle_shot" and Demo.t >= 0.3 then
+    Demo.request("v181-idle.png")
+    Demo.state = "v181_up"
+    Demo.t = 0
+  elseif s == "v181_up" and Demo.t >= 0.05 then
+    Game.cores.bothway = true
+    Game.nudges = 1
+    Game.phase = "idle"
+    Game.mode = "recruit"
+    Game.message = ""
+    Demo.state = "v181_up_shot"
+    Demo.t = 0
+  elseif s == "v181_up_shot" and Demo.t >= 0.3 then
+    Demo.request("v181-up.png")
+    Demo.state = "v181_buttons"
+    Demo.t = 0
+  elseif s == "v181_buttons" and Demo.t >= 0.05 then
+    Game.reset()
+    Game.gold = 8000
+    Game.spinIndex = 3
+    Game.phase = "idle"
+    Game.mode = "recruit"
+    Game.nudges = 1
+    local u = Game.recruit("shield", 1)[1]
+    Battle.placeAt(u, T.deploy.x + 80, T.deploy.y + 60)
+    Game.message = ""
+    Demo.state = "v181_buttons_shot"
+    Demo.t = 0
+  elseif s == "v181_buttons_shot" and Demo.t >= 0.3 then
+    Demo.request("v181-buttons.png")
+    Demo.state = "v181_done"
+    Demo.t = 0
+  elseif s == "v181_done" and Demo.t >= 0.2 and not Demo.pending then
+    Demo.done = true
+    print("[demo] v0.18.1 layout shots done")
+    love.event.quit()
+  end
+end
+
 local function updateV180(dt)
   Demo.t = Demo.t + dt
   local s = Demo.state
@@ -4451,6 +4528,10 @@ end
 
 function Demo.update(dt)
   if not Demo.enabled or Demo.done then return end
+  if Demo.shotsV181 then
+    updateV181(dt)
+    return
+  end
   if Demo.shotsV180 then
     updateV180(dt)
     return

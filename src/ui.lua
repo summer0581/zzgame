@@ -225,27 +225,35 @@ local function drawPixelButton(rect, label, kind, enabled, sub)
   px(rect.x, rect.y + oy, rect.w, rect.h)
   love.graphics.setColor(body)
   px(rect.x + 4, rect.y + oy + 4, rect.w - 8, rect.h - 8)
+  local labelH = Fonts.button:getHeight()
+  local subH = (sub and sub ~= "") and Fonts.smallB:getHeight() or 0
+  local labelY = rect.y + oy + 12
+  local subY = labelY + labelH + 6
   love.graphics.setColor(face)
-  px(rect.x + 8, rect.y + oy + 8, rect.w - 16, rect.h * 0.42)
+  px(rect.x + 8, labelY - 4, rect.w - 16, labelH + 4)
   local t = Game.time or 0
+  local bulbY = rect.y + oy + rect.h - 12
+  if subH > 0 and bulbY < subY + subH + 4 then
+    bulbY = subY + subH + 4
+  end
   for i = 0, 4 do
     local on = math.floor(t * 4 + i) % 3 == 0
     love.graphics.setColor(on and edge or body)
-    px(rect.x + 10 + i * ((rect.w - 28) / 4), rect.y + oy + rect.h - 12, 6, 6)
+    px(rect.x + 10 + i * ((rect.w - 28) / 4), bulbY, 6, 6)
   end
   love.graphics.setFont(Fonts.button)
   love.graphics.setColor(enabled and {0.18, 0.07, 0.02, 1} or {0.4, 0.32, 0.24, 1})
   if kind == "fight" then
     love.graphics.setColor(enabled and {1, 0.95, 0.88, 1} or {0.55, 0.45, 0.4, 1})
   end
-  love.graphics.printf(label, rect.x, rect.y + oy + 10, rect.w, "center")
-  if sub and sub ~= "" then
-    love.graphics.setFont(Fonts.tiny)
-    love.graphics.setColor(enabled and {0.25, 0.1, 0.03, 1} or {0.45, 0.38, 0.3, 1})
+  love.graphics.printf(label, rect.x, labelY, rect.w, "center")
+  if subH > 0 then
+    love.graphics.setFont(Fonts.smallB)
+    love.graphics.setColor(enabled and {0.22, 0.09, 0.02, 1} or {0.45, 0.38, 0.3, 1})
     if kind == "fight" then
-      love.graphics.setColor(enabled and {1, 0.86, 0.7, 1} or {0.5, 0.4, 0.36, 1})
+      love.graphics.setColor(enabled and {1, 0.9, 0.75, 1} or {0.55, 0.45, 0.4, 1})
     end
-    love.graphics.printf(sub, rect.x, rect.y + oy + 32, rect.w, "center")
+    love.graphics.printf(sub, rect.x, subY, rect.w, "center")
   end
 end
 
@@ -442,32 +450,6 @@ function UI.drawTopBar()
     love.graphics.setColor(0.98, 0.90, 0.45, 0.95)
     U.rr("line", px + 1, 12, pw - 2, 38, 8)
   end
-end
-
-function UI.drawRoles()
-  local x = T.left.x + 16
-  local y = T.spinBtn.y + T.spinBtn.h + 16
-  local w = T.left.w - 32
-  love.graphics.setFont(Fonts.smallB)
-  love.graphics.setColor(T.gold)
-  love.graphics.print("兵种作用", x, y)
-  y = y + 20
-  for _, def in ipairs(Symbols.list) do
-    Symbols.drawMini(def.id, x, y, 22)
-    love.graphics.setFont(Fonts.smallB)
-    love.graphics.setColor(T.cream)
-    love.graphics.print(def.name, x + 28, y + 1)
-    love.graphics.setFont(Fonts.tiny)
-    love.graphics.setColor(T.muted)
-    love.graphics.print(def.role, x + 70, y + 4)
-    love.graphics.setColor(T.goldDim)
-    love.graphics.printf("+" .. def.payout, x, y + 3, w, "right")
-    y = y + 24
-  end
-  y = y + 4
-  love.graphics.setFont(Fonts.tiny)
-  love.graphics.setColor(T.dim)
-  love.graphics.printf("中奖后士兵直接出现在战场。把一名士兵拖到另一名身上，再选技能合并或等级升级。", x, y, w, "left")
 end
 
 function UI.drawButtons()
@@ -1358,7 +1340,6 @@ function UI.draw()
   UI.drawTopBar()
   Reels.draw()
   UI.drawButtons()
-  UI.drawRoles()
   Battle.drawField()
   UI.drawDragGhost()
   UI.drawBench()
