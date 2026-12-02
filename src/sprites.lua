@@ -414,6 +414,42 @@ local function currentQuad(kind, anim, animT, facing)
   return def, quad, col, row
 end
 
+local GLOW = {
+  fine = { rim = {0.55, 0.86, 1.00}, outer = {0.18, 0.48, 1.00} },
+  rare = { rim = {0.86, 0.52, 1.00}, outer = {0.52, 0.16, 0.98} },
+  legend = { rim = {1.00, 0.58, 0.12}, outer = {1.00, 0.34, 0.02} },
+}
+
+local GLOW_DIRS = {
+  {1, 0}, {-1, 0}, {0, 1}, {0, -1},
+  {1, 1}, {-1, 1}, {1, -1}, {-1, -1},
+}
+
+-- Colored rim that follows this frame's opaque pixels. Offsets are screen
+-- pixels, so the light stays on the drawn silhouette, weapons included.
+function Sprites.drawSilhouetteGlow(img, quad, dx, dy, sx, sy, ox, oy, rarity, alpha, time)
+  local g = GLOW[rarity]
+  if not g or not img or not quad then return end
+  alpha = alpha or 1
+  local pulse = 0.88 + 0.12 * math.sin((time or 0) * 3.2)
+  local function stamp(dist, col, a, mode)
+    love.graphics.setBlendMode(mode, "alphamultiply")
+    love.graphics.setColor(col[1], col[2], col[3], a * alpha * pulse)
+    for i = 1, #GLOW_DIRS do
+      local d = GLOW_DIRS[i]
+      if dist > 1 and (d[1] ~= 0 and d[2] ~= 0) and dist >= 3 then
+        -- Far diagonal steps square the halo. Keep the outer ring rounder.
+      else
+        love.graphics.draw(img, quad, dx + d[1] * dist, dy + d[2] * dist, 0, sx, sy, ox, oy)
+      end
+    end
+  end
+  stamp(3, g.outer, 0.28, "add")
+  stamp(2, g.outer, 0.40, "add")
+  stamp(1, g.rim, 0.92, "alpha")
+  love.graphics.setBlendMode("alpha")
+end
+
 function Sprites.drawShadow(x, y, w)
   w = w or 22
   love.graphics.setColor(0, 0, 0, 0.32)
@@ -461,6 +497,10 @@ function Sprites.drawEntity(entity, x, y, opts)
     local pulse = 0.16 + 0.08 * math.sin((opts.time or 0) * 4)
     love.graphics.setColor(0.95, 0.32, 0.68, pulse * alpha)
     love.graphics.ellipse("fill", dx, dy - 8, def.fw * 0.45 * scale, def.fh * 0.28 * scale)
+  end
+
+  if opts.rarity and opts.rarity ~= "common" then
+    Sprites.drawSilhouetteGlow(def.img, quad, dx, dy, sx, scale, ox, oy, opts.rarity, alpha, opts.time)
   end
 
   -- Hurt flash: if using the white hurt frame already, just draw it;
