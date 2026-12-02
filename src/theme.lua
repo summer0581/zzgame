@@ -63,22 +63,19 @@ function T.compute()
   T.field = {x = 452, y = 70, w = 932, h = 710}
   T.bench = {x = 452, y = 780, w = 932, h = 0}
 
-  local midY = T.field.y + T.field.h * 0.58
-
-  local laneGap = 88
-  -- tileRect still uses laneY as the top of a click pad; feet sit near the bottom of the pad.
-  T.laneY = {
-    midY - T.tile - laneGap * 0.5,
-    midY + laneGap * 0.5,
-  }
-  T.laneCenterY = {
-    T.laneY[1] + T.tile * 0.78,
-    T.laneY[2] + T.tile * 0.78,
-  }
-
   -- Leftmost leak line: enemies that cross it deduct one life. No building sits here.
   T.baseHitX = T.field.x + 22
   T.spawnX = T.field.x + T.field.w - 36
+
+  -- The battle panel's lower band is the only walkable road. About 30% of that
+  -- panel, not of the whole window. Everything above it is scenery.
+  local roadH = math.floor(T.field.h * 0.30)
+  T.road = {
+    x = T.field.x + 6,
+    y = T.field.y + T.field.h - roadH - 8,
+    w = T.field.w - 12,
+    h = roadH,
+  }
 
   local boardW = T.boardCols * T.tile + (T.boardCols - 1) * T.tileGapX
   T.boardX = T.baseHitX + 14
@@ -88,23 +85,35 @@ function T.compute()
   -- Ranged attack range is 40% of the battlefield width (a consistent, visible limit).
   T.rangedRange = math.floor(T.field.w * 0.40)
 
-  -- Left-side deployment zone (prep only). Combat units may later walk out of it.
-  -- It starts just right of the leak line so the old keep width is playable space.
+  -- Deployment is the left part of the road, not a tall rectangle.
+  -- Wide enough for two ground lines and several columns, so 8–10 still spread.
   local deployLeft = T.baseHitX + 14
   local deployRightLimit = T.field.x + T.field.w - 8
+  local playW = deployRightLimit - deployLeft
   T.deploy = {
     x = deployLeft,
-    y = T.field.y + 48,
-    w = math.floor((deployRightLimit - deployLeft) * 0.42),
-    h = T.field.h - 96,
+    y = T.road.y + 4,
+    w = math.floor(playW * 0.86),
+    h = T.road.h - 8,
   }
 
-  -- Walkable combat arena (inside the field, clear of the leak line and edges).
+  -- Walkable combat road, from just right of the leak line to the enemy entrance.
   T.arena = {
     x = T.baseHitX + 8,
-    y = T.field.y + 52,
+    y = T.road.y + 16,
     w = T.spawnX - (T.baseHitX + 8) - 4,
-    h = T.field.h - 108,
+    h = T.road.h - 28,
+  }
+
+  local laneGap = math.max(36, math.floor(T.road.h * 0.18))
+  local footY = T.road.y + T.road.h * 0.72
+  T.laneY = {
+    footY - T.tile - laneGap * 0.5,
+    footY - laneGap * 0.15,
+  }
+  T.laneCenterY = {
+    T.road.y + T.road.h * 0.38,
+    T.road.y + T.road.h * 0.72,
   }
 
   T.spriteScale = 4

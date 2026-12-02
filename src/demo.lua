@@ -125,6 +125,10 @@ function Demo.detect(argv)
       Demo.shotsV151 = true
       return true
     end
+    if a == "--shots-v160" then
+      Demo.shotsV160 = true
+      return true
+    end
   end
   return false
 end
@@ -301,6 +305,10 @@ function Demo.start()
     Demo.state = "v151_aid"
     Demo.t = 0
     print("[demo] capturing v0.15.1 aid heal shot")
+  elseif Demo.shotsV160 then
+    Demo.state = "v160_prep"
+    Demo.t = 0
+    print("[demo] capturing v0.16.0 road shots")
   elseif Demo.shotsV071 or Demo.shotsV072 then
     Demo.state = "v071_compare"
     Demo.t = 0
@@ -909,6 +917,7 @@ local function runSelftest()
       local outside = false
       for i, a in ipairs(Battle.units) do
         if not Battle.inDeploy(a.x, a.y) then outside = true end
+        if a.y < T.road.y or a.y > T.road.y + T.road.h then outside = true end
         if a.melee then meleeX = meleeX + a.x meleeN = meleeN + 1
         else rangedX = rangedX + a.x rangedN = rangedN + 1 end
         for j = i + 1, #Battle.units do
@@ -986,6 +995,7 @@ local function runSelftest()
       local minD = 1e9
       for i, a in ipairs(Battle.units) do
         if not Battle.inDeploy(a.x, a.y) then return false, "outside" end
+        if a.y < T.road.y or a.y > T.road.y + T.road.h then return false, "off the road" end
         for j = i + 1, #Battle.units do
           local d = U.dist(a.x, a.y, Battle.units[j].x, Battle.units[j].y)
           if d < minD then minD = d end
@@ -1239,10 +1249,10 @@ local function runSelftest()
     end
   end
 
-  if Version.string ~= "0.15.1" then
-    fail("version should be 0.15.1, got " .. tostring(Version.string))
+  if Version.string ~= "0.16.0" then
+    fail("version should be 0.16.0, got " .. tostring(Version.string))
   else
-    ok("version string is 0.15.1")
+    ok("version string is 0.16.0")
   end
 
   do
@@ -1451,6 +1461,16 @@ local function runSelftest()
       fail("deploy zone should use the left space, deploy.x=" .. tostring(T.deploy.x))
     else
       ok("deploy zone uses the left battlefield space")
+    end
+    local roadShare = T.road.h / T.field.h
+    if roadShare < 0.27 or roadShare > 0.33 or T.road.y < T.field.y + T.field.h * 0.60 then
+      fail(string.format("combat road should be the lower ~30%% of the panel, share=%.3f y=%s",
+        roadShare, tostring(T.road.y)))
+    elseif T.deploy.y < T.road.y or T.deploy.y + T.deploy.h > T.road.y + T.road.h + 1
+        or T.arena.y < T.road.y or T.arena.y + T.arena.h > T.road.y + T.road.h + 1 then
+      fail("deploy and combat should both sit on the road")
+    else
+      ok("战斗道路在面板下方，高度约 30%")
     end
     if T.base then
       fail("T.base keep rect should no longer exist")
@@ -3324,7 +3344,7 @@ local function poseMageShot(classId, tier)
   })[1]
   Game.removeFromBench(u)
   u.x = T.field.x + 180
-  u.y = T.field.y + T.field.h * 0.62
+  u.y = T.road.y + T.road.h * 0.62
   u.homeX, u.homeY = u.x, u.y
   u.alive = true
   u.removed = false
@@ -3369,7 +3389,7 @@ local function poseClassShot(symbol, classId, tier)
   })[1]
   Game.removeFromBench(u)
   u.x = T.field.x + 220
-  u.y = T.field.y + T.field.h * 0.62
+  u.y = T.road.y + T.road.h * 0.62
   u.homeX, u.homeY = u.x, u.y
   u.alive = true
   u.removed = false
@@ -3787,8 +3807,92 @@ local function updateV151(dt)
   end
 end
 
+local function prepRoad(n)
+  Game.reset()
+  Game.bench = {}
+  Game.gold = 8000
+  Game.phase = "idle"
+  Game.mode = "recruit"
+  Battle.resetRun()
+  Battle.prepare(1)
+  UI.codexOpen = false
+  Game.classOffer = nil
+  Game.mergeOffer = nil
+  Game.banners = {}
+  local kinds = { "shield", "spear", "bow", "mage", "cavalry", "duelist" }
+  for i = 1, n do
+    local u = Game.recruit(kinds[((i - 1) % #kinds) + 1], 1, { level = 1 })[1]
+    Game.deployFresh(u)
+  end
+end
+
+local function updateV160(dt)
+  Demo.t = Demo.t + dt
+  local s = Demo.state
+  if s == "v160_prep" and Demo.t >= 0.05 then
+    prepRoad(6)
+    Game.message = "士兵站在下方的战斗道路上"
+    Demo.state = "v160_prep_shot"
+    Demo.t = 0
+  elseif s == "v160_prep_shot" and Demo.t >= 0.35 then
+    Demo.request("v160-prep.png")
+    Demo.state = "v160_fight"
+    Demo.t = 0
+  elseif s == "v160_fight" and Demo.t >= 0.05 then
+    prepRoad(2)
+    local y = T.road.y + T.road.h * 0.62
+    Battle.enemies = {
+      {
+        alive = true, x = T.road.x + T.road.w * 0.72, y = y,
+        hp = 40, maxHp = 40, atk = 1, kind = "slime",
+        color = {0.85, 0.3, 0.25, 1}, name = "小兵", facing = "W", anim = "walk",
+      },
+    }
+    Battle.running = false
+    Game.mode = "battle"
+    Game.message = "战斗只发生在这条路上"
+    Demo.state = "v160_fight_shot"
+    Demo.t = 0
+  elseif s == "v160_fight_shot" and Demo.t >= 0.35 then
+    Demo.request("v160-fight.png")
+    Demo.state = "v160_full"
+    Demo.t = 0
+  elseif s == "v160_full" and Demo.t >= 0.05 then
+    prepRoad(8)
+    Game.phase = "idle"
+    Game.message = "阵地已满，请先合成"
+    Demo.state = "v160_full_shot"
+    Demo.t = 0
+  elseif s == "v160_full_shot" and Demo.t >= 0.35 then
+    Demo.request("v160-full.png")
+    Demo.state = "v160_over"
+    Demo.t = 0
+  elseif s == "v160_over" and Demo.t >= 0.05 then
+    prepRoad(7)
+    Game.beginSpin({ forcedGrid = Game.forcedWinGrid() })
+    Game.resolveSpin()
+    Game.endCelebrate()
+    Game.banners = {}
+    Game.message = "多出来的士兵也站在路上"
+    Demo.state = "v160_over_shot"
+    Demo.t = 0
+  elseif s == "v160_over_shot" and Demo.t >= 0.35 then
+    Demo.request("v160-over.png")
+    Demo.state = "v160_done"
+    Demo.t = 0
+  elseif s == "v160_done" and Demo.t >= 0.3 and not Demo.pending then
+    Demo.done = true
+    print("[demo] v0.16.0 road shots done")
+    love.event.quit()
+  end
+end
+
 function Demo.update(dt)
   if not Demo.enabled or Demo.done then return end
+  if Demo.shotsV160 then
+    updateV160(dt)
+    return
+  end
   if Demo.shotsV151 then
     updateV151(dt)
     return

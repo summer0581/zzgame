@@ -277,7 +277,8 @@ end
 
 -- Keep standing soldiers far enough apart that their bodies do not stack.
 function Battle.roomGap()
-  return 112
+  -- Short road: still enough air that bodies do not pile up.
+  return 100
 end
 
 function Battle.pointClear(x, y, ignore, gap)
@@ -297,7 +298,7 @@ function Battle.findRoom(x, y, ignore, gap)
   if Battle.pointClear(x, y, ignore, gap) then return x, y end
   local bestX, bestY, bestScore
   local d = T.deploy
-  for py = d.y + 36, d.y + d.h - 36, 28 do
+  for py = d.y + 22, d.y + d.h - 22, 24 do
     for px = d.x + 28, d.x + d.w - 28, 28 do
       if Battle.pointClear(px, py, ignore, gap) then
         local dx, dy = px - x, py - y
@@ -316,21 +317,50 @@ end
 function Battle.spreadAnchor(u, gap)
   gap = gap or Battle.roomGap()
   local d = T.deploy
-  local rows = { 0.56, 0.36, 0.76 }
-  local cols = (u and u.melee) and { 0.82, 0.50, 0.18 } or { 0.18, 0.50, 0.82 }
-  for _, xf in ipairs(cols) do
-    for _, yf in ipairs(rows) do
-      local x = d.x + d.w * xf
-      local y = d.y + d.h * yf
-      x, y = Battle.clampTo(d, x, y, 20)
-      if Battle.pointClear(x, y, nil, gap) then
-        return x, y
-      end
+  -- Feet stay on the dirt. The rear line is only a short step back, and it
+  -- sits between the front soldiers so the two lines do not stack.
+  local yFront = d.y + d.h * 0.76
+  local yBack = yFront - 46
+  local dy = yFront - yBack
+  local dxNeed = math.sqrt(math.max(0, gap * gap - dy * dy))
+  if dxNeed < 72 then dxNeed = 72 end
+  local pitch = dxNeed * 2
+  local x0 = d.x + 28
+  local x1 = d.x + d.w - 28
+  local function rowXs(xStart)
+    local xs = {}
+    local x = xStart
+    while x <= x1 + 0.5 do
+      xs[#xs + 1] = x
+      x = x + pitch
+    end
+    return xs
+  end
+  local front = rowXs(x0 + dxNeed)
+  local back = rowXs(x0)
+  local spots = {}
+  local function append(list, y, fromRight)
+    if fromRight then
+      for i = #list, 1, -1 do spots[#spots + 1] = { list[i], y } end
+    else
+      for i = 1, #list do spots[#spots + 1] = { list[i], y } end
     end
   end
-  local ax = d.x + d.w * ((u and u.melee) and 0.82 or 0.18)
-  local ay = d.y + d.h * 0.56
-  return Battle.findRoom(ax, ay, nil, gap)
+  if u and u.melee then
+    append(front, yFront, true)
+    append(back, yBack, true)
+  else
+    append(back, yBack, false)
+    append(front, yFront, false)
+  end
+  for _, s in ipairs(spots) do
+    local x, y = Battle.clampTo(d, s[1], s[2], 16)
+    if Battle.pointClear(x, y, nil, gap) then
+      return x, y
+    end
+  end
+  local ax = d.x + d.w * ((u and u.melee) and 0.78 or 0.22)
+  return Battle.findRoom(ax, yFront, nil, gap)
 end
 
 function Battle.moveUnit(unit, x, y)
@@ -1935,10 +1965,24 @@ function Battle.drawLivesPips(x, y, pipW, pipH, gap)
   return n * pipW + math.max(0, n - 1) * gap
 end
 
+local function drawScenery(f)
+  local road = T.road
+  local skyTop = f.y + 3
+  local skyH = math.max(0, road.y - skyTop)
+  love.graphics.setColor(0.42, 0.64, 0.86, 1)
+  love.graphics.rectangle("fill", f.x + 3, skyTop, f.w - 6, skyH * 0.52)
+  love.graphics.setColor(0.58, 0.76, 0.90, 1)
+  love.graphics.rectangle("fill", f.x + 3, skyTop + skyH * 0.52, f.w - 6, skyH * 0.28)
+  love.graphics.setColor(0.73, 0.84, 0.74, 1)
+  love.graphics.rectangle("fill", f.x + 3, skyTop + skyH * 0.80, f.w - 6, skyH * 0.20)
+  local grassH = 72
+  Sprites.drawGrassFill(f.x, road.y - grassH, f.w, grassH)
+end
+
 local function drawLeakLine()
   local x = T.baseHitX
-  local y0 = T.field.y + 46
-  local y1 = T.field.y + T.field.h - 8
+  local y0 = T.road.y + 6
+  local y1 = T.road.y + T.road.h - 8
   -- Soft warning wash to the left of the line, so the edge stays readable.
   love.graphics.setColor(0.72, 0.16, 0.14, 0.10)
   love.graphics.rectangle("fill", T.field.x + 4, y0, math.max(0, x - (T.field.x + 4)), y1 - y0)
@@ -1987,12 +2031,12 @@ function Battle.drawField()
   end, "replace", 1)
   love.graphics.setStencilTest("greater", 0)
 
-  Sprites.drawGrassFill(f.x, f.y, f.w, f.h)
-
-  -- A single wide dirt approach, not two locked lanes.
-  local midY = T.field.y + T.field.h * 0.58
-  local pathH = 16 * T.spriteScale * 3
-  Sprites.drawDirtStrip(T.baseHitX - 6, midY - pathH * 0.5, (T.spawnX + 24) - (T.baseHitX - 6), pathH)
+  drawScenery(f)
+  Sprites.drawDirtStrip(T.road.x, T.road.y, T.road.w, T.road.h)
+  love.graphics.setColor(0.34, 0.26, 0.14, 1)
+  love.graphics.rectangle("fill", T.road.x, T.road.y, T.road.w, 5)
+  love.graphics.setColor(0.22, 0.16, 0.09, 0.55)
+  love.graphics.rectangle("fill", T.road.x, T.road.y + T.road.h - 6, T.road.w, 6)
 
   local Game = require "src.game"
   local canEdit = (not Battle.running) and (Game.mode == "recruit")
@@ -2011,10 +2055,10 @@ function Battle.drawField()
     U.rr("line", d.x + 0.5, d.y + 0.5, d.w - 1, d.h - 1, 10)
     love.graphics.setFont(Fonts.smallB)
     love.graphics.setColor(0.95, 0.86, 0.40, 0.85)
-    love.graphics.print("布置区", d.x + 8, d.y + 6)
+    love.graphics.print("布置区", d.x + 8, T.road.y - 78)
     love.graphics.setFont(Fonts.tiny)
-    love.graphics.setColor(0.90, 0.85, 0.65, 0.7)
-    love.graphics.print("近战靠右、远程靠左  满 " .. T.fieldCap .. " 人请先合成再转", d.x + 70, d.y + 8)
+    love.graphics.setColor(0.16, 0.24, 0.30, 1)
+    love.graphics.print("近战靠右、远程靠左  满 " .. T.fieldCap .. " 人请先合成再转", d.x + 70, T.road.y - 76)
   end
 
   -- Range indicator for the selected ranged unit (or the unit being placed).
@@ -2034,15 +2078,17 @@ function Battle.drawField()
 
   love.graphics.setFont(Fonts.smallB)
   love.graphics.setColor(0.85, 0.35, 0.32, 0.95)
-  love.graphics.printf("敌军", T.spawnX - 50, f.y + 40, 70, "center")
+  love.graphics.printf("敌军", T.spawnX - 36, T.road.y - 22, 70, "center")
 
   local actors = {}
+  local horizon = T.road.y - 18
   local trees = {
-    { which = "c", x = f.x + f.w - 60,  y = f.y + 112 },
-    { which = "s", x = f.x + f.w - 145, y = f.y + 104 },
-    { which = "a", x = f.x + f.w - 230, y = f.y + 116 },
-    { which = "s", x = f.x + f.w - 52,  y = f.y + f.h - 4 },
-    { which = "b", x = f.x + f.w - 130, y = f.y + f.h - 2 },
+    { which = "c", x = f.x + 86,        y = horizon },
+    { which = "a", x = f.x + 210,       y = horizon },
+    { which = "s", x = f.x + f.w * 0.46, y = horizon },
+    { which = "b", x = f.x + f.w - 250, y = horizon },
+    { which = "c", x = f.x + f.w - 90,  y = horizon },
+    { which = "s", x = f.x + f.w - 170, y = horizon - 8 },
   }
   for _, tr in ipairs(trees) do
     actors[#actors + 1] = {
