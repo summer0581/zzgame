@@ -196,6 +196,26 @@ function Sprites.load()
     end
   end
 
+  Sprites.parallax = {
+    day = {},
+    order = { "sky", "clouds", "mountains", "hills", "fog", "trees" },
+    files = {
+      sky = "00_sky.png",
+      clouds = "01_clouds.png",
+      mountains = "02_mountains.png",
+      hills = "03_hills.png",
+      fog = "04_fog.png",
+      trees = "05_trees.png",
+    },
+    -- Source pixels per second. Clouds and fog slide; the land stays put.
+    drift = { clouds = 10, fog = 16 },
+  }
+  for _, id in ipairs(Sprites.parallax.order) do
+    local img = loadImage("assets/bg/willosuna/day/" .. Sprites.parallax.files[id])
+    img:setFilter("nearest", "nearest")
+    Sprites.parallax.day[id] = img
+  end
+
   Sprites.grass1 = loadImage("assets/terrain/Grass1.png")
   Sprites.grass2 = loadImage("assets/terrain/Grass2.png")
   Sprites.dirt   = loadImage("assets/terrain/Dirt.png")

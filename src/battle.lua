@@ -1966,17 +1966,36 @@ function Battle.drawLivesPips(x, y, pipW, pipH, gap)
 end
 
 local function drawScenery(f)
-  local road = T.road
-  local skyTop = f.y + 3
-  local skyH = math.max(0, road.y - skyTop)
-  love.graphics.setColor(0.42, 0.64, 0.86, 1)
-  love.graphics.rectangle("fill", f.x + 3, skyTop, f.w - 6, skyH * 0.52)
-  love.graphics.setColor(0.58, 0.76, 0.90, 1)
-  love.graphics.rectangle("fill", f.x + 3, skyTop + skyH * 0.52, f.w - 6, skyH * 0.28)
-  love.graphics.setColor(0.73, 0.84, 0.74, 1)
-  love.graphics.rectangle("fill", f.x + 3, skyTop + skyH * 0.80, f.w - 6, skyH * 0.20)
-  local grassH = 72
-  Sprites.drawGrassFill(f.x, road.y - grassH, f.w, grassH)
+  local pack = Sprites.parallax
+  local day = pack and pack.day
+  local sky = day and day.sky
+  if not sky then return end
+  local top = f.y + 3
+  local left = f.x + 3
+  local viewW = f.w - 6
+  local viewH = math.max(0, T.road.y - top)
+  if viewH < 1 or viewW < 1 then return end
+  -- Clip to the panel above the road so the treeline cannot cover soldiers.
+  love.graphics.stencil(function()
+    love.graphics.rectangle("fill", left, top, viewW, viewH)
+  end, "replace", 1)
+  love.graphics.setStencilTest("greater", 0)
+  local iw, ih = sky:getWidth(), sky:getHeight()
+  local scale = viewH / ih
+  local drawW = iw * scale
+  local t = Battle.time or 0
+  local baseY = T.road.y - ih * scale
+  love.graphics.setColor(1, 1, 1, 1)
+  for _, id in ipairs(pack.order) do
+    local img = day[id]
+    local speed = (pack.drift and pack.drift[id]) or 0
+    local shift = (t * speed * scale) % drawW
+    local x = left - shift - drawW
+    while x < left + viewW do
+      love.graphics.draw(img, x, baseY, 0, scale, scale)
+      x = x + drawW
+    end
+  end
 end
 
 local function drawLeakLine()
@@ -2032,6 +2051,10 @@ function Battle.drawField()
   love.graphics.setStencilTest("greater", 0)
 
   drawScenery(f)
+  love.graphics.stencil(function()
+    U.rr("fill", f.x + 3, f.y + 3, f.w - 6, f.h - 6, 13)
+  end, "replace", 1)
+  love.graphics.setStencilTest("greater", 0)
   Sprites.drawDirtStrip(T.road.x, T.road.y, T.road.w, T.road.h)
   love.graphics.setColor(0.34, 0.26, 0.14, 1)
   love.graphics.rectangle("fill", T.road.x, T.road.y, T.road.w, 5)
@@ -2053,12 +2076,6 @@ function Battle.drawField()
     love.graphics.setLineWidth(1.5)
     love.graphics.setColor(0.95, 0.82, 0.30, hoverZ and 0.55 or 0.32)
     U.rr("line", d.x + 0.5, d.y + 0.5, d.w - 1, d.h - 1, 10)
-    love.graphics.setFont(Fonts.smallB)
-    love.graphics.setColor(0.95, 0.86, 0.40, 0.85)
-    love.graphics.print("布置区", d.x + 8, T.road.y - 78)
-    love.graphics.setFont(Fonts.tiny)
-    love.graphics.setColor(0.16, 0.24, 0.30, 1)
-    love.graphics.print("近战靠右、远程靠左  满 " .. T.fieldCap .. " 人请先合成再转", d.x + 70, T.road.y - 76)
   end
 
   -- Range indicator for the selected ranged unit (or the unit being placed).
@@ -2076,26 +2093,7 @@ function Battle.drawField()
     end
   end
 
-  love.graphics.setFont(Fonts.smallB)
-  love.graphics.setColor(0.85, 0.35, 0.32, 0.95)
-  love.graphics.printf("敌军", T.spawnX - 36, T.road.y - 22, 70, "center")
-
   local actors = {}
-  local horizon = T.road.y - 18
-  local trees = {
-    { which = "c", x = f.x + 86,        y = horizon },
-    { which = "a", x = f.x + 210,       y = horizon },
-    { which = "s", x = f.x + f.w * 0.46, y = horizon },
-    { which = "b", x = f.x + f.w - 250, y = horizon },
-    { which = "c", x = f.x + f.w - 90,  y = horizon },
-    { which = "s", x = f.x + f.w - 170, y = horizon - 8 },
-  }
-  for _, tr in ipairs(trees) do
-    actors[#actors + 1] = {
-      y = tr.y, z = 0,
-      draw = function() Sprites.drawTree(tr.which, tr.x, tr.y) end,
-    }
-  end
   local hoverU = canEdit and Battle.unitAtPoint(mx, my, 34) or nil
 
   for _, u in ipairs(Battle.units) do

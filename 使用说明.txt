@@ -1,4 +1,4 @@
-转运试作 — 老虎机守塔  （版本 0.16.0）
+转运试作 — 老虎机守塔  （版本 0.17.0）
 
 第一次安装：把压缩包解压到一个固定文件夹，双击 Slot.exe 即可游玩，无需另行安装 LÖVE。
 请把同目录中的 DLL、slot.love、version.txt 和 license.txt 一起保留。如果文件夹里还有 restart-helper.vbs，可以留着，但已经不再使用。
@@ -25,5 +25,6 @@
 - Esc：退出。
 
 本程序使用 LÖVE 11.5 引擎。引擎许可证见 license.txt。
+守塔区上方的白天森林来自 Willosuna 的 Pixel Parallax Backgrounds Lite（https://willosuna.itch.io/pixel-parallax-backgrounds-lite）。可商用、可修改；不要把这些图再当成素材包分发。默认是白天。
 法师、盾、矛、弓、骑兵、决斗者和小丑的攻击与技能画面来自 PVFX Foundry（作者 Pixel VFX Studio），授权 CC0 1.0：https://nerijs.itch.io/pvfx-foundry 。VFX from PVFX Foundry by Pixel VFX Studio. 只放了游戏里实际用到的表，没有把整包再分发出去。
 像素角色与地形来自 Shade 的 Puny Characters / Puny World（CC0）。玩家步兵（盾、矛、弓、法师、决斗者及其转职）来自 LuizMelo 的免费像素角色（CC0）。小丑仍用 Puny。骑兵坐骑来自 Admurin 的 Pixel Character - Rider（https://admurin.itch.io/pixel-character-horse-rider）。LuizMelo 的角色页：https://luizmelo.itch.io/hero-knight 、https://luizmelo.itch.io/hero-knight-2 、https://luizmelo.itch.io/medieval-king-pack 、https://luizmelo.itch.io/medieval-king-pack-2 、https://luizmelo.itch.io/huntress 、https://luizmelo.itch.io/huntress-2 、https://luizmelo.itch.io/wizard-pack 、https://luizmelo.itch.io/evil-wizard 、https://luizmelo.itch.io/evil-wizard-2 、https://luizmelo.itch.io/evil-wizard-3 、https://luizmelo.itch.io/medieval-warrior-pack 、https://luizmelo.itch.io/medieval-warrior-pack-2 、https://luizmelo.itch.io/medieval-warrior-pack-3 、https://luizmelo.itch.io/fantasy-warrior 、https://luizmelo.itch.io/martial-hero 、https://luizmelo.itch.io/martial-hero-2 、https://luizmelo.itch.io/martial-hero-3 。

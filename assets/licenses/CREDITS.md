@@ -90,6 +90,17 @@
 
 VFX from PVFX Foundry by Pixel VFX Studio.
 
+## Pixel Parallax Backgrounds Lite（守塔区上方的白天森林）
+
+- 作者：Willosuna
+- 作品：Pixel Parallax Backgrounds Lite (Free) - Forest Day & Night
+- 页面：https://willosuna.itch.io/pixel-parallax-backgrounds-lite
+- 取用日期：2026-12-02
+- 压缩包 SHA256：`f0d2c893802be838f6f5d796871dd2873a7fbc3029fce00fbd40d9b99139bb02`
+- 许可：可用于个人和商业项目，免版税，可以修改。署名不是必须的。不要把这些图再做成素材包、图库或合集去分发。按原样提供，没有担保。全文见 `vendor/willosuna-parallax/LICENSE.txt`。
+- 作者说明：画面用程序化工具制作；代码和文字有 AI 辅助。
+- 游戏里默认画白天的天空、云、山、丘陵、雾和树线。前景层没有用。黎明、日落和夜晚的层留在 `vendor/willosuna-parallax/`。
+
 ## 本项目绘制的核心图标
 
 - `assets/ui/cores/*.png`：金牙、倒转时钟、百搭之眼、横财、加转、同列、军饷、幸运、一袋金币。

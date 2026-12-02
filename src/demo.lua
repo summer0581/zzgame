@@ -129,6 +129,10 @@ function Demo.detect(argv)
       Demo.shotsV160 = true
       return true
     end
+    if a == "--shots-v170" then
+      Demo.shotsV170 = true
+      return true
+    end
   end
   return false
 end
@@ -309,6 +313,10 @@ function Demo.start()
     Demo.state = "v160_prep"
     Demo.t = 0
     print("[demo] capturing v0.16.0 road shots")
+  elseif Demo.shotsV170 then
+    Demo.state = "v170_prep"
+    Demo.t = 0
+    print("[demo] capturing v0.17.0 forest background shots")
   elseif Demo.shotsV071 or Demo.shotsV072 then
     Demo.state = "v071_compare"
     Demo.t = 0
@@ -1249,10 +1257,10 @@ local function runSelftest()
     end
   end
 
-  if Version.string ~= "0.16.0" then
-    fail("version should be 0.16.0, got " .. tostring(Version.string))
+  if Version.string ~= "0.17.0" then
+    fail("version should be 0.17.0, got " .. tostring(Version.string))
   else
-    ok("version string is 0.16.0")
+    ok("version string is 0.17.0")
   end
 
   do
@@ -1471,6 +1479,30 @@ local function runSelftest()
       fail("deploy and combat should both sit on the road")
     else
       ok("战斗道路在面板下方，高度约 30%")
+    end
+    local day = Sprites.parallax and Sprites.parallax.day
+    local order = Sprites.parallax and Sprites.parallax.order
+    local layersOk = day and order and #order == 6
+    if layersOk then
+      for _, id in ipairs(order) do
+        local img = day[id]
+        if not img or img:getWidth() ~= 2560 or img:getHeight() ~= 720 then
+          layersOk = false
+        end
+      end
+    end
+    if not layersOk or order[1] ~= "sky" or order[6] ~= "trees" then
+      fail("daytime forest layers should load at 2560x720")
+    else
+      ok("白天森林背景层已载入")
+    end
+    local src = io.open("src/battle.lua", "r")
+    local body = src and src:read("*a") or ""
+    if src then src:close() end
+    if body:find("近战靠右、远程靠左", 1, true) or body:find("06_foreground", 1, true) then
+      fail("树丛里的旧提示还在，或前景层被画进战场")
+    else
+      ok("树丛里的旧提示已经去掉")
     end
     if T.base then
       fail("T.base keep rect should no longer exist")
@@ -3887,8 +3919,76 @@ local function updateV160(dt)
   end
 end
 
+local function updateV170(dt)
+  Demo.t = Demo.t + dt
+  local s = Demo.state
+  if s == "v170_prep" and Demo.t >= 0.2 then
+    prepRoad(6)
+    Game.message = "白天森林"
+    Demo.state = "v170_prep_shot"
+    Demo.t = 0
+  elseif s == "v170_prep_shot" and Demo.t >= 0.35 then
+    Demo.request("v170-prep.png")
+    Demo.state = "v170_fight"
+    Demo.t = 0
+  elseif s == "v170_fight" and Demo.t >= 0.05 then
+    prepRoad(2)
+    local y = T.road.y + T.road.h * 0.62
+    Battle.enemies = {
+      {
+        alive = true, x = T.road.x + T.road.w * 0.72, y = y,
+        hp = 40, maxHp = 40, atk = 1, kind = "slime",
+        color = {0.85, 0.3, 0.25, 1}, name = "小兵", facing = "W", anim = "walk",
+      },
+    }
+    Battle.running = true
+    Game.mode = "battle"
+    Game.message = "战斗只发生在这条路上"
+    Demo.state = "v170_fight_shot"
+    Demo.t = 0
+  elseif s == "v170_fight_shot" and Demo.t >= 0.35 then
+    Demo.request("v170-fight.png")
+    Demo.state = "v170_full"
+    Demo.t = 0
+  elseif s == "v170_full" and Demo.t >= 0.05 then
+    prepRoad(8)
+    Game.phase = "idle"
+    Game.mode = "recruit"
+    Battle.running = false
+    Game.message = "阵地已满，请先合成"
+    Demo.state = "v170_full_shot"
+    Demo.t = 0
+  elseif s == "v170_full_shot" and Demo.t >= 0.35 then
+    Demo.request("v170-full.png")
+    Demo.state = "v170_over"
+    Demo.t = 0
+  elseif s == "v170_over" and Demo.t >= 0.05 then
+    Game.reset()
+    Game.mode = "defeat"
+    Battle.running = false
+    Battle.outcome = "lose"
+    Battle.baseHp = 0
+    Game.banners = {}
+    Game.message = "守塔失败"
+    Demo.state = "v170_over_shot"
+    Demo.t = 0
+  elseif s == "v170_over_shot" and Demo.t >= 0.35 then
+    Demo.request("v170-gameover.png")
+    Demo.state = "v170_done"
+    Demo.t = 0
+  elseif s == "v170_done" and Demo.t >= 0.3 and not Demo.pending then
+    Demo.done = true
+    print("[demo] v0.17.0 forest shots done")
+    love.event.quit()
+  end
+end
+
 function Demo.update(dt)
   if not Demo.enabled or Demo.done then return end
+  if Demo.shotsV170 then
+    updateV170(dt)
+    return
+  end
   if Demo.shotsV160 then
     updateV160(dt)
     return
