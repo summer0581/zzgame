@@ -109,6 +109,10 @@ function Demo.detect(argv)
       Demo.shotsV120 = true
       return true
     end
+    if a == "--shots-v130" then
+      Demo.shotsV130 = true
+      return true
+    end
   end
   return false
 end
@@ -267,6 +271,10 @@ function Demo.start()
     Demo.state = "v120_basic"
     Demo.t = 0
     print("[demo] capturing v0.12.0 mage spell shots")
+  elseif Demo.shotsV130 then
+    Demo.state = "v130_basic"
+    Demo.t = 0
+    print("[demo] capturing v0.13.0 mage PVFX shots")
   elseif Demo.shotsV071 or Demo.shotsV072 then
     Demo.state = "v071_compare"
     Demo.t = 0
@@ -1086,10 +1094,10 @@ local function runSelftest()
     end
   end
 
-  if Version.string ~= "0.12.0" then
-    fail("version should be 0.12.0, got " .. tostring(Version.string))
+  if Version.string ~= "0.13.0" then
+    fail("version should be 0.13.0, got " .. tostring(Version.string))
   else
-    ok("version string is 0.12.0")
+    ok("version string is 0.13.0")
   end
 
   do
@@ -1700,11 +1708,61 @@ local function runSelftest()
   end
 
   do
+    local Pvfx = require "src.pvfx"
     local function spellOf()
       for _, f in ipairs(Battle.fx) do
         if f.kind == "spell" and f.spell and f.spell ~= "cast" then return f.spell end
       end
       return nil
+    end
+    local function spellFx()
+      for _, f in ipairs(Battle.fx) do
+        if f.kind == "spell" and f.sheet and f.spell ~= "cast" then return f end
+      end
+      return nil
+    end
+    local function hasSheet(id)
+      for _, f in ipairs(Battle.fx) do
+        if f.kind == "spell" then
+          if f.sheet == id then return true end
+          if f.layers then
+            for _, layer in ipairs(f.layers) do
+              local lid = (type(layer) == "table") and layer.id or layer
+              if lid == id then return true end
+            end
+          end
+        end
+      end
+      return false
+    end
+    local function sheetReady(id)
+      local info = Sprites.vfxInfo(id)
+      if not info or not info.image or (info.frames or 0) < 2 then
+        return false, "missing frames"
+      end
+      local clip = Pvfx.clips[id]
+      if not clip or info.w ~= clip.w or info.h ~= clip.h or info.file ~= clip.file then
+        return false, "clip mismatch"
+      end
+      local data = love.image.newImageData(info.file)
+      local w, h = data:getWidth(), data:getHeight()
+      for y = 0, h - 1, 3 do
+        for x = 0, w - 1, 3 do
+          local a = select(4, data:getPixel(x, y))
+          if a > 0.2 then return true end
+        end
+      end
+      return false, "blank sheet"
+    end
+    local function pump(seconds, pred)
+      local t = 0
+      while t < seconds do
+        Battle.update(0.05)
+        t = t + 0.05
+        if pred and pred() then return true end
+      end
+      if pred then return pred() end
+      return true
     end
     local function setupMage(classId, tier)
       Battle.resetRun()
@@ -1743,63 +1801,183 @@ local function runSelftest()
       if #Battle.projectiles > 0 then break end
     end
     local shot = Battle.projectiles[1]
-    if not shot or shot.style ~= "orb" then
-      fail("mage basic attack should be a small orb, style=" .. tostring(shot and shot.style))
-    else
-      ok("法师普攻是小法球，不是技能弹道")
+    local visuals = {}
+    local function take(name, id)
+      visuals[name] = id
+      local ready, why = sheetReady(id)
+      if not ready then
+        fail(name .. " 没有用到素材帧 " .. tostring(id) .. " (" .. tostring(why) .. ")")
+        return false
+      end
+      return true
     end
-    Battle.running = false
+    if not shot or shot.sheet ~= Pvfx.mage.basic.flight then
+      fail("mage basic attack should be an arcane bolt, sheet=" .. tostring(shot and shot.sheet))
+    else
+      take("普攻", shot.sheet)
+      local hit = pump(4, function() return hasSheet(Pvfx.mage.basic.impact) end)
+      if not hit then
+        fail("普攻命中没有奥术命中帧")
+      else
+        take("普攻命中", Pvfx.mage.basic.impact)
+        ok("法师普攻是飞出的奥术弹")
+      end
+    end
 
     local frost = setupMage("frost", 1)
     frost.skillCd = 0
     local n0 = #Battle.projectiles
-    if not Battle.castActive(frost) or spellOf() ~= "frostnova" or #Battle.projectiles ~= n0 then
-      fail("冰霜环 should be a ground spell, got " .. tostring(spellOf()))
+    local castFrost = Battle.castActive(frost)
+    local frostFx = spellFx()
+    if not castFrost or spellOf() ~= Pvfx.mage.frost.sheet or #Battle.projectiles ~= n0 then
+      fail("冰霜环 should be a ground sheet, got " .. tostring(spellOf()))
+    elseif frost.active.radius ~= 118 or frost.active.cd ~= 7 or frost.active.power ~= 1 then
+      fail("冰霜环伤害或冷却被改了")
     else
-      ok("冰霜环是地面冰环，不是普攻法球")
+      local spiked = false
+      if frostFx and frostFx.layers then
+        for _, layer in ipairs(frostFx.layers) do
+          if (layer.id or layer) == "ice/ice-spike" then spiked = true end
+        end
+      end
+      if not spiked or frostFx.scale ~= 1 then
+        fail("冰霜环 should stack ice spikes on the nova sheet")
+      else
+        take("冰霜环", Pvfx.mage.frost.sheet)
+        take("冰刺", "ice/ice-spike")
+        ok("冰霜环是脚下冰环加冰刺")
+      end
     end
     local blaze = setupMage("blaze", 1)
-    if not Battle.castActive(blaze) or spellOf() ~= "blaze" then
-      fail("炎爆 should be a fire burst, got " .. tostring(spellOf()))
+    if not Battle.castActive(blaze) or spellOf() ~= Pvfx.mage.blaze.sheet then
+      fail("炎爆 should be a flame ring, got " .. tostring(spellOf()))
+    elseif blaze.active.radius ~= 128 or blaze.active.cd ~= 6.4 or blaze.active.power ~= 1.5 then
+      fail("炎爆伤害或冷却被改了")
     else
-      ok("炎爆是火焰爆发")
+      take("炎爆", Pvfx.mage.blaze.sheet)
+      ok("炎爆是目标处的火圈")
     end
     local storm = setupMage("blizzard", 2)
-    if not Battle.castActive(storm) or spellOf() ~= "blizzard" then
+    local stormFx = nil
+    if Battle.castActive(storm) then stormFx = spellFx() end
+    if not stormFx or spellOf() ~= Pvfx.mage.blizzard.sheet then
       fail("暴风雪 should be its own storm, got " .. tostring(spellOf()))
+    elseif storm.active.radius ~= 156 or storm.active.cd ~= 6 or storm.active.power ~= 1.2 then
+      fail("暴风雪伤害或冷却被改了")
     else
-      ok("暴风雪和冰环不是同一种画面")
+      local rain = false
+      if stormFx.layers then
+        for _, layer in ipairs(stormFx.layers) do
+          if (layer.id or layer) == "ice/icicle-rain" then rain = true end
+        end
+      end
+      if not rain or stormFx.scale ~= 2 or stormFx.sheet == Pvfx.mage.frost.sheet then
+        fail("暴风雪 should be a larger sheet than the frost ring")
+      else
+        take("暴风雪", Pvfx.mage.blizzard.sheet)
+        take("冰锥雨", "ice/icicle-rain")
+        ok("暴风雪和冰环不是同一张表")
+      end
     end
     local core = setupMage("core", 2)
-    if not Battle.castActive(core) or spellOf() ~= "core" then
+    local coreFx = nil
+    if Battle.castActive(core) then coreFx = spellFx() end
+    if not coreFx or spellOf() ~= Pvfx.mage.core.sheet then
       fail("熔核爆发 should be its own burst, got " .. tostring(spellOf()))
+    elseif core.active.radius ~= 168 or core.active.cd ~= 5.6 or core.active.power ~= 1.75 then
+      fail("熔核伤害或冷却被改了")
+    elseif (coreFx.scale or 1) <= (1) or coreFx.sheet == Pvfx.mage.blaze.sheet then
+      fail("熔核爆发 should be larger than 炎爆")
     else
-      ok("熔核爆发和炎爆不是同一种画面")
+      take("熔核爆发", Pvfx.mage.core.sheet)
+      ok("熔核爆发比炎爆更大")
     end
     local lance = setupMage("frostgun", 2)
     Battle.projectiles = {}
     Battle.fx = {}
-    if not Battle.castActive(lance) or not Battle.projectiles[1] or Battle.projectiles[1].style ~= "frostlance" then
-      fail("霜枪 should be an ice lance, style=" .. tostring(Battle.projectiles[1] and Battle.projectiles[1].style))
+    if not Battle.castActive(lance) or not Battle.projectiles[1]
+        or Battle.projectiles[1].sheet ~= Pvfx.mage.lance.flight then
+      fail("霜枪 should be a flying ice shard, sheet=" .. tostring(Battle.projectiles[1] and Battle.projectiles[1].sheet))
+    elseif lance.active.cd ~= 6 or lance.active.power ~= 2.3 then
+      fail("霜枪伤害或冷却被改了")
     else
-      ok("霜枪是冰枪弹道，不是法球")
+      take("霜枪", Battle.projectiles[1].sheet)
+      local hit = pump(4, function()
+        return hasSheet(Pvfx.mage.lance.impact) and hasSheet("ice/ice-shatter")
+      end)
+      if not hit then
+        fail("霜枪命中没有冰晶碎裂帧")
+      else
+        take("霜枪命中", Pvfx.mage.lance.impact)
+        take("冰晶碎裂", "ice/ice-shatter")
+        ok("霜枪是飞出去的冰晶，不是脚下冰圈")
+      end
     end
     local cinder = setupMage("cinder", 2)
     Battle.projectiles = {}
+    Battle.fx = {}
     if not Battle.castActive(cinder) or #Battle.projectiles < 2 then
       fail("连珠火 should throw more than one bolt, got " .. tostring(#Battle.projectiles))
+    elseif cinder.active.cd ~= 4.6 or cinder.active.count ~= 2 or cinder.active.power ~= 1.1 then
+      fail("连珠火伤害或冷却被改了")
     else
       local delayed = false
-      local allCinder = true
+      local allFire = true
       for _, p in ipairs(Battle.projectiles) do
-        if p.style ~= "cinder" then allCinder = false end
+        if p.sheet ~= Pvfx.mage.cinder.flight then allFire = false end
         if (p.delay or 0) > 0 then delayed = true end
       end
-      if not allCinder or not delayed then
-        fail("连珠火 bolts should be staggered cinders")
+      if not allFire or not delayed then
+        fail("连珠火 bolts should be staggered fireballs")
       else
-        ok("连珠火是两段错开的火球")
+        take("连珠火", Pvfx.mage.cinder.flight)
+        local hit = pump(4, function() return hasSheet(Pvfx.mage.cinder.impact) end)
+        if not hit then
+          fail("连珠火命中没有火球命中帧")
+        else
+          take("连珠火命中", Pvfx.mage.cinder.impact)
+          ok("连珠火是两段错开的火球")
+        end
       end
+    end
+    local splash = setupMage(nil)
+    splash.imprint = { id = "mage", level = 1 }
+    splash.cd = 0
+    splash.skillCd = 99
+    local splashed = pump(4, function() return hasSheet(Pvfx.mage.splash.sheet) end)
+    if not splashed then
+      fail("泼溅刻印命中后没有向外散开的奥术爆发")
+    elseif Pvfx.mage.splash.sheet == Pvfx.mage.basic.impact then
+      fail("泼溅和普攻命中不该是同一张表")
+    else
+      take("泼溅", Pvfx.mage.splash.sheet)
+      ok("泼溅刻印是命中后散开的奥术爆发")
+    end
+    local seen = {}
+    local names = { "普攻", "冰霜环", "暴风雪", "霜枪", "炎爆", "熔核爆发", "连珠火", "泼溅" }
+    local unique = true
+    for _, name in ipairs(names) do
+      local id = visuals[name]
+      if not id then
+        unique = false
+        fail(name .. " 没有记录画面")
+      elseif seen[id] then
+        unique = false
+        fail(name .. " 和 " .. seen[id] .. " 用了同一张表 " .. id)
+      else
+        seen[id] = name
+      end
+    end
+    if unique and visuals["普攻命中"] == visuals["泼溅"] then
+      unique = false
+      fail("普攻命中和泼溅是同一张表")
+    end
+    if unique and visuals["霜枪"] == visuals["冰霜环"] then
+      unique = false
+      fail("霜枪和冰霜环是同一张表")
+    end
+    if unique then
+      ok("八种法师画面用的是彼此不同的素材帧")
     end
     Battle.running = false
     Battle.resetRun()
@@ -2892,8 +3070,138 @@ local function updateV120(dt)
   end
 end
 
+local function updateV130(dt)
+  Demo.t = Demo.t + dt
+  local s = Demo.state
+  if s == "v130_basic" and Demo.t >= 0.05 then
+    local u = poseMageShot(nil)
+    for _ = 1, 50 do
+      u.cd = 0
+      u.skillCd = 99
+      Battle.update(0.04)
+      if #Battle.projectiles > 0 then break end
+    end
+    if Battle.projectiles[1] then
+      local p = Battle.projectiles[1]
+      local e = p.target
+      p.x = (u.x + e.x) * 0.5
+      p.y = (u.y + e.y) * 0.5 - 18
+      p.age = 0.18
+    end
+    for _, f in ipairs(Battle.fx) do
+      if f.kind == "spell" and f.life then f.age = f.life * 0.4 end
+    end
+    Battle.running = false
+    Game.message = "法师普通攻击"
+    Demo.state = "v130_basic_shot"
+    Demo.t = 0
+  elseif s == "v130_basic_shot" and Demo.t >= 0.3 then
+    Demo.request("v130-basic.png")
+    Demo.state = "v130_frost"
+    Demo.t = 0
+  elseif s == "v130_frost" and Demo.t >= 0.05 then
+    local u = poseMageShot("frost", 1)
+    Battle.castActive(u)
+    holdSpellMid()
+    Battle.running = false
+    Game.message = "冰霜环"
+    Demo.state = "v130_frost_shot"
+    Demo.t = 0
+  elseif s == "v130_frost_shot" and Demo.t >= 0.3 then
+    Demo.request("v130-frost.png")
+    Demo.state = "v130_fire"
+    Demo.t = 0
+  elseif s == "v130_fire" and Demo.t >= 0.05 then
+    local u = poseMageShot("blaze", 1)
+    Battle.castActive(u)
+    holdSpellMid()
+    Battle.running = false
+    Game.message = "炎爆"
+    Demo.state = "v130_fire_shot"
+    Demo.t = 0
+  elseif s == "v130_fire_shot" and Demo.t >= 0.3 then
+    Demo.request("v130-fire.png")
+    Demo.state = "v130_core"
+    Demo.t = 0
+  elseif s == "v130_core" and Demo.t >= 0.05 then
+    local u = poseMageShot("core", 2)
+    Battle.castActive(u)
+    holdSpellMid()
+    Battle.running = false
+    Game.message = "熔核爆发"
+    Demo.state = "v130_core_shot"
+    Demo.t = 0
+  elseif s == "v130_core_shot" and Demo.t >= 0.3 then
+    Demo.request("v130-core.png")
+    Demo.state = "v130_storm"
+    Demo.t = 0
+  elseif s == "v130_storm" and Demo.t >= 0.05 then
+    local u = poseMageShot("blizzard", 2)
+    Battle.castActive(u)
+    holdSpellMid()
+    Battle.running = false
+    Game.message = "暴风雪"
+    Demo.state = "v130_storm_shot"
+    Demo.t = 0
+  elseif s == "v130_storm_shot" and Demo.t >= 0.3 then
+    Demo.request("v130-storm.png")
+    Demo.state = "v130_lance"
+    Demo.t = 0
+  elseif s == "v130_lance" and Demo.t >= 0.05 then
+    local u, e = poseMageShot("frostgun", 2)
+    u.skillCd = 0
+    Battle.castActive(u)
+    if Battle.projectiles[1] then
+      local p = Battle.projectiles[1]
+      p.x = u.x + (e.x - u.x) * 0.68
+      p.y = u.y - 28
+      p.age = 0.16
+    end
+    for _, f in ipairs(Battle.fx) do
+      if f.kind == "spell" and f.spell == "cast" and f.life then f.age = f.life * 0.35 end
+    end
+    Battle.running = false
+    Game.message = "霜枪"
+    Demo.state = "v130_lance_shot"
+    Demo.t = 0
+  elseif s == "v130_lance_shot" and Demo.t >= 0.3 then
+    Demo.request("v130-lance.png")
+    Demo.state = "v130_cinder"
+    Demo.t = 0
+  elseif s == "v130_cinder" and Demo.t >= 0.05 then
+    local u = poseMageShot("cinder", 2)
+    u.skillCd = 0
+    Battle.castActive(u)
+    for _ = 1, 14 do
+      Battle.update(0.04)
+    end
+    for _, p in ipairs(Battle.projectiles) do
+      p.age = 0.14
+    end
+    for _, f in ipairs(Battle.fx) do
+      if f.kind == "spell" and f.spell == "cast" and f.life then f.age = f.life * 0.35 end
+    end
+    Battle.running = false
+    Game.message = "连珠火"
+    Demo.state = "v130_cinder_shot"
+    Demo.t = 0
+  elseif s == "v130_cinder_shot" and Demo.t >= 0.3 then
+    Demo.request("v130-cinder.png")
+    Demo.state = "v130_done"
+    Demo.t = 0
+  elseif s == "v130_done" and Demo.t >= 0.3 and not Demo.pending then
+    Demo.done = true
+    print("[demo] v0.13.0 shots done")
+    love.event.quit()
+  end
+end
+
 function Demo.update(dt)
   if not Demo.enabled or Demo.done then return end
+  if Demo.shotsV130 then
+    updateV130(dt)
+    return
+  end
   if Demo.shotsV120 then
     updateV120(dt)
     return

@@ -1,4 +1,4 @@
-转运试作 — 老虎机守塔  （版本 0.12.0）
+转运试作 — 老虎机守塔  （版本 0.13.0）
 
 第一次安装：把压缩包解压到一个固定文件夹，双击 Slot.exe 即可游玩，无需另行安装 LÖVE。
 请把同目录中的 DLL、slot.love、version.txt 和 license.txt 一起保留。如果文件夹里还有 restart-helper.vbs，可以留着，但已经不再使用。
@@ -18,10 +18,11 @@
 - 迎战（或 F / E / 回车）：开始自动守塔。近战会靠前，远程留在后方，远程攻击范围为战场宽度的 40%。敌人越过战场最左边的防线就会扣 1 点基地生命；基地生命最多 7 点，到 0 则失败。
 - 获胜后点「下一波」（或 N / 回车）；失败后点「重新开始」（或 R / 回车）。战斗结束后，场上士兵会全部回满血，倒下的也会复活，并保留等级、转职与觉醒。基地生命不会在获胜后自动回满。
 - 点击场上的士兵可查看等级、攻击、生命、速度、射程和技能。点「关闭」收起。
-- 法师的普通攻击是一颗小法球。转职技能另有画面：冰霜环、暴风雪是地面冰效，炎爆和熔核是爆炎，霜枪是冰枪，连珠火是两段火球。泼溅刻印命中时会散开一圈。
+- 法师的普通攻击是一颗飞出的奥术弹。转职技能各有一张现成特效：冰霜环是脚下冰圈，暴风雪是更大的风雪，霜枪是飞出的冰晶，炎爆是一圈火，熔核爆发更大更亮，连珠火是两段错开的火球。泼溅刻印命中后会向外散开。伤害和冷却没有改。
 - 点右上角「保底 / 核心」那一块，可以查看已经获得的核心和图标说明。还没有核心时也能点开，里面会写每关第 3、6、9 波后可以选择。点空白处或「关闭」收起。
 - F11 或 Alt+Enter：切换全屏 / 窗口。游戏默认以桌面全屏启动，画面按 1400×800 等比放大，屏幕比例不同时上下或左右留黑边，不会把像素拉扁。
 - Esc：退出。
 
 本程序使用 LÖVE 11.5 引擎。引擎许可证见 license.txt。
+法师攻击和技能的画面来自 PVFX Foundry（作者 Pixel VFX Studio），授权 CC0 1.0：https://nerijs.itch.io/pvfx-foundry 。VFX from PVFX Foundry by Pixel VFX Studio. 只放了游戏里实际用到的表，没有把整包再分发出去。
 像素角色与地形来自 Shade 的 Puny Characters / Puny World（CC0）。玩家步兵（盾、矛、弓、法师、决斗者及其转职）来自 LuizMelo 的免费像素角色（CC0）。小丑仍用 Puny。骑兵坐骑来自 Admurin 的 Pixel Character - Rider（https://admurin.itch.io/pixel-character-horse-rider）。LuizMelo 的角色页：https://luizmelo.itch.io/hero-knight 、https://luizmelo.itch.io/hero-knight-2 、https://luizmelo.itch.io/medieval-king-pack 、https://luizmelo.itch.io/medieval-king-pack-2 、https://luizmelo.itch.io/huntress 、https://luizmelo.itch.io/huntress-2 、https://luizmelo.itch.io/wizard-pack 、https://luizmelo.itch.io/evil-wizard 、https://luizmelo.itch.io/evil-wizard-2 、https://luizmelo.itch.io/evil-wizard-3 、https://luizmelo.itch.io/medieval-warrior-pack 、https://luizmelo.itch.io/medieval-warrior-pack-2 、https://luizmelo.itch.io/medieval-warrior-pack-3 、https://luizmelo.itch.io/fantasy-warrior 、https://luizmelo.itch.io/martial-hero 、https://luizmelo.itch.io/martial-hero-2 、https://luizmelo.itch.io/martial-hero-3 。

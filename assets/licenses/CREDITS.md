@@ -76,7 +76,18 @@
 - Martial Hero 2 → 剑圣：https://luizmelo.itch.io/martial-hero-2
 - Martial Hero 3 → 影刃：https://luizmelo.itch.io/martial-hero-3
 - `terrain/keep.png`：用 Puny World 的城墙、屋顶与拱门瓦片拼成的基地塔，并加了一面小旗与窗。
-- `projectiles/*.png`：箭头、法球、火花等小像素弹道与受击星花，按同一套描边和配色手绘。
+- `projectiles/*.png`：箭头、法球、火花等小像素弹道与受击星花，按同一套描边和配色手绘。法师当前的攻击和技能画面不再用这些方块，见下。
+
+## PVFX Foundry（法师攻击与技能画面）
+
+- 作者：Pixel VFX Studio（nerijs / Studio Deimos）
+- 作品：PVFX Foundry 1.3.0
+- 页面：https://nerijs.itch.io/pvfx-foundry
+- 许可：CC0 1.0 Universal。可商用、可修改。致谢不是必须的。不要把素材包当作独立资源再分发。
+- 本仓库只放法师实际画出来的 strict/grid 精灵表（`assets/vfx/pvfx/`）。官方整包、子集压缩包和导入器都没有提交。
+- 画面按整数倍缩放，邻近采样。地面类效果用原表的 pivot，画在血条下面。
+
+VFX from PVFX Foundry by Pixel VFX Studio.
 
 ## 本项目绘制的核心图标
 

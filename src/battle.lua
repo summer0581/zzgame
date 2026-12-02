@@ -7,6 +7,7 @@ local Sprites = require "src.sprites"
 local Units = require "src.units"
 local Stage = require "src.stage"
 local Imprints = require "src.imprints"
+local Pvfx = require "src.pvfx"
 
 local Battle = {}
 
@@ -469,6 +470,19 @@ local function addFx(kind, x, y, color, text, extra)
   Battle.fx[#Battle.fx + 1] = fx
 end
 
+local function spellFx(x, y, spec, primary)
+  if not spec then return end
+  local sheet = primary or spec.sheet or spec.impact or spec.cast
+  if not sheet then return end
+  addFx("spell", x, y, nil, nil, {
+    spell = sheet,
+    sheet = sheet,
+    layers = spec.layers,
+    scale = spec.scale or 1,
+    life = Pvfx.span(spec),
+  })
+end
+
 local function auraMultiplier(unit)
   local mul = 1
   for _, j in ipairs(Battle.units) do
@@ -775,6 +789,7 @@ local function spawnProjectile(unit, target, dmg, extra)
     slowMul = unit.slowMul,
     slowTime = unit.slowTime,
     alive = true,
+    age = 0,
   }
   if extra then
     if extra.splashR then proj.imprintSplashR = extra.splashR end
@@ -784,6 +799,13 @@ local function spawnProjectile(unit, target, dmg, extra)
     if extra.aoe then proj.aoe = extra.aoe end
     if extra.style then proj.style = extra.style end
     if extra.delay then proj.delay = extra.delay end
+  end
+  if unit.symbol == "mage" then
+    local spec = Pvfx.mage.basic
+    if proj.style == "frostlance" then spec = Pvfx.mage.lance
+    elseif proj.style == "cinder" then spec = Pvfx.mage.cinder end
+    proj.sheet = spec.flight
+    proj.vfxScale = spec.scale or 1
   end
   Battle.projectiles[#Battle.projectiles + 1] = proj
 end
@@ -826,6 +848,16 @@ local function deliverStrike(unit)
       end
     end
   else
+    if unit.symbol == "mage" then
+      local dir = (target and target.x and target.x < unit.x) and -1 or 1
+      local castId = Pvfx.mage.basic.cast
+      addFx("spell", unit.x + 8 * dir, unit.y - 18, nil, nil, {
+        spell = "cast",
+        sheet = castId,
+        scale = 1,
+        life = Pvfx.duration(castId),
+      })
+    end
     if target and target.alive then
       spawnProjectile(unit, target, dmg)
     end
@@ -1022,7 +1054,14 @@ local function castActive(unit)
   if unit.symbol == "mage" then
     Sprites.play(unit, "staff", true)
     local ice = unit.classId == "frost" or unit.classId == "blizzard" or unit.classId == "frostgun"
-    addFx("spell", unit.x, unit.y - 30, nil, nil, { spell = "cast", tint = ice and "ice" or "fire", life = 0.36 })
+    local castId = ice and Pvfx.mage.frost.cast or Pvfx.mage.blaze.cast
+    local dir = (target and target.x and target.x < unit.x) and -1 or 1
+    addFx("spell", unit.x + 8 * dir, unit.y - 18, nil, nil, {
+      spell = "cast",
+      sheet = castId,
+      scale = 1,
+      life = Pvfx.duration(castId),
+    })
   end
 
   if kind == "guard" or kind == "shelter" then
@@ -1127,7 +1166,7 @@ local function castActive(unit)
       if not e then return end
       local extra = nil
       if mageShot then
-        extra = { style = "cinder", delay = shots * 0.16 }
+        extra = { style = "cinder", delay = shots * 0.28 }
       end
       spawnProjectile(unit, e, unit.atk * power * (ratio or 1), extra)
       shots = shots + 1
@@ -1185,16 +1224,11 @@ local function castActive(unit)
     local x, y = target.x, target.y
     local radius = a.radius or 90
     if unit.symbol == "mage" then
-      local spell = "blaze"
-      if unit.classId == "frost" then spell = "frostnova"
-      elseif unit.classId == "blizzard" then spell = "blizzard"
-      elseif unit.classId == "core" then spell = "core" end
-      local life = (spell == "blizzard" and 1.05) or (spell == "core" and 0.7) or 0.55
-      addFx("spell", x, y, nil, nil, {
-        spell = spell,
-        radius = math.min(radius * 0.5, 96),
-        life = life,
-      })
+      local spec = Pvfx.mage.blaze
+      if unit.classId == "frost" then spec = Pvfx.mage.frost
+      elseif unit.classId == "blizzard" then spec = Pvfx.mage.blizzard
+      elseif unit.classId == "core" then spec = Pvfx.mage.core end
+      spellFx(x, y, spec)
     else
       addFx("ring", x, y, color, nil, { r = 8, grow = radius * 0.65 })
     end
@@ -1641,13 +1675,11 @@ function Battle.update(dt)
       elseif dist <= step + 6 then
         hurtEnemy(t, p.damage, p.src)
         if p.style == "frostlance" then
-          addFx("spell", t.x, t.y - 8, nil, nil, { spell = "icehit", life = 0.34 })
-        elseif p.style == "fireball" then
-          addFx("spell", t.x, t.y - 8, nil, nil, { spell = "firehit", life = 0.4 })
+          spellFx(t.x, t.y - 10, Pvfx.mage.lance, Pvfx.mage.lance.impact)
         elseif p.style == "cinder" then
-          addFx("spell", t.x, t.y - 8, nil, nil, { spell = "firehit", small = true, life = 0.28 })
+          spellFx(t.x, t.y - 10, Pvfx.mage.cinder, Pvfx.mage.cinder.impact)
         elseif p.style == "orb" then
-          addFx("spell", t.x, t.y - 8, nil, nil, { spell = "orbhit", life = 0.22 })
+          spellFx(t.x, t.y - 10, Pvfx.mage.basic, Pvfx.mage.basic.impact)
         end
         if p.aoe and p.aoe > 0 then
           for _, e in ipairs(Battle.enemies) do
@@ -1664,14 +1696,11 @@ function Battle.update(dt)
               hurtEnemy(e, p.damage * (p.imprintSplashRatio or 0.3), p.src)
             end
           end
-          addFx("spell", t.x, t.y, nil, nil, {
-            spell = "splash",
-            radius = math.min(p.imprintSplashR or 28, 46),
-            life = 0.42,
-          })
+          spellFx(t.x, t.y - 10, Pvfx.mage.splash)
         end
         table.remove(Battle.projectiles, i)
       else
+        p.age = (p.age or 0) + dt
         p.x = p.x + dx / dist * step
         p.y = p.y + dy / dist * step
       end

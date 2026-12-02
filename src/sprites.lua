@@ -3,6 +3,7 @@
 -- and Admurin riders. See assets/licenses/.
 
 local T = require "src.theme"
+local Pvfx = require "src.pvfx"
 
 local Sprites = {}
 
@@ -212,6 +213,30 @@ function Sprites.load()
   Sprites.orb    = loadImage("assets/projectiles/orb.png")
   Sprites.star   = loadImage("assets/projectiles/spark.png")
   Sprites.hit    = loadImage("assets/projectiles/hit.png")
+
+  Sprites.vfx = {}
+  for id, clip in pairs(Pvfx.clips) do
+    local img = loadImage(clip.file)
+    local cols = (clip.n < 8) and clip.n or 8
+    local quads = {}
+    local iw, ih = img:getWidth(), img:getHeight()
+    for i = 0, clip.n - 1 do
+      local col = i % cols
+      local row = math.floor(i / cols)
+      quads[i] = love.graphics.newQuad(col * clip.w, row * clip.h, clip.w, clip.h, iw, ih)
+    end
+    local total = 0
+    if type(clip.ms) == "number" then
+      total = clip.ms * clip.n
+    else
+      for _, d in ipairs(clip.ms) do total = total + d end
+    end
+    Sprites.vfx[id] = {
+      img = img, quads = quads, w = clip.w, h = clip.h,
+      px = clip.px, py = clip.py, n = clip.n, ms = clip.ms,
+      loop = clip.loop, total = total, file = clip.file,
+    }
+  end
 
   -- Portrait quads: crop the upper body of idle south (or east for cavalry).
   Sprites.portraits = {}
@@ -464,46 +489,69 @@ function Sprites.drawPortrait(id, x, y, size)
   return true
 end
 
+local function vfxFrame(clip, age)
+  local n = clip.n or 0
+  if n <= 0 then return 0 end
+  local total = clip.total or 0
+  if total <= 0 then return 0 end
+  local ms = math.max(0, (age or 0) * 1000)
+  if clip.loop then
+    ms = ms % total
+  elseif ms >= total then
+    return n - 1
+  end
+  if type(clip.ms) == "number" then
+    local i = math.floor(ms / clip.ms)
+    if i >= n then i = n - 1 end
+    if i < 0 then i = 0 end
+    return i
+  end
+  local acc = 0
+  for i, d in ipairs(clip.ms) do
+    acc = acc + d
+    if ms < acc then return i - 1 end
+  end
+  return n - 1
+end
+
+function Sprites.vfxInfo(id)
+  local clip = Sprites.vfx and Sprites.vfx[id]
+  if not clip then return nil end
+  return {
+    id = id,
+    file = clip.file,
+    w = clip.w,
+    h = clip.h,
+    frames = clip.n,
+    loop = clip.loop and true or false,
+    image = clip.img ~= nil,
+  }
+end
+
+function Sprites.drawVfx(id, x, y, age, scale, rot)
+  local clip = Sprites.vfx and Sprites.vfx[id]
+  if not clip or not clip.img then return false end
+  scale = scale or 1
+  local frame = vfxFrame(clip, age)
+  local quad = clip.quads[frame]
+  if not quad then return false end
+  love.graphics.setColor(1, 1, 1, 1)
+  love.graphics.draw(
+    clip.img, quad,
+    math.floor(x + 0.5), math.floor(y + 0.5),
+    rot or 0, scale, scale, clip.px, clip.py
+  )
+  return true
+end
+
 function Sprites.drawProjectile(p)
-  if p.style == "orb" or p.style == "frostlance" or p.style == "fireball" or p.style == "cinder"
-      or (p.symbol == "mage" and not p.style) then
-    local x = math.floor(p.x + 0.5)
-    local y = math.floor(p.y + 0.5)
+  if p.sheet then
+    if (p.delay or 0) > 0 then return end
     local ang = 0
     if p.target and p.target.x and p.target.y then
       ang = math.atan2(p.target.y - p.y, p.target.x - p.x)
     end
-    local dx, dy = math.cos(ang), math.sin(ang)
-    local style = p.style or "orb"
-    if style == "frostlance" then
-      love.graphics.setColor(0.55, 0.9, 1, 1)
-      for i = 0, 6 do
-        local w = 6 - i
-        love.graphics.rectangle("fill", math.floor(x - dx * i * 3), math.floor(y - dy * i * 3) - 1, math.max(2, w), 2)
-      end
-      love.graphics.setColor(0.95, 1, 1, 1)
-      love.graphics.rectangle("fill", x - 1, y - 2, 3, 4)
-    elseif style == "fireball" or style == "cinder" then
-      local big = style == "fireball"
-      local s = big and 8 or 5
-      love.graphics.setColor(0.85, 0.2, 0.02, 0.9)
-      love.graphics.rectangle("fill", x - s, y - s, s * 2, s * 2)
-      love.graphics.setColor(1, 0.62, 0.12, 1)
-      love.graphics.rectangle("fill", x - s + 2, y - s + 2, s * 2 - 4, s * 2 - 4)
-      love.graphics.setColor(1, 0.95, 0.7, 1)
-      love.graphics.rectangle("fill", x - 1, y - 1, 3, 3)
-      love.graphics.setColor(1, 0.35, 0.05, 0.75)
-      for i = 1, 3 do
-        love.graphics.rectangle("fill", math.floor(x - dx * i * 5), math.floor(y - dy * i * 5), 2, 2)
-      end
-    else
-      love.graphics.setColor(0.45, 0.28, 0.85, 0.9)
-      love.graphics.rectangle("fill", x - 3, y - 3, 6, 6)
-      love.graphics.setColor(0.82, 0.72, 1, 1)
-      love.graphics.rectangle("fill", x - 1, y - 1, 2, 2)
-      love.graphics.setColor(0.55, 0.35, 1, 0.45)
-      love.graphics.rectangle("fill", math.floor(x - dx * 6), math.floor(y - dy * 6), 2, 2)
-    end
+    Sprites.drawVfx(p.sheet, p.x, p.y, p.age or 0, p.vfxScale or 1, ang)
     return
   end
   local img = Sprites.arrow
@@ -532,95 +580,19 @@ function Sprites.drawProjectile(p)
 end
 
 function Sprites.drawSpell(fx, tt)
-  tt = math.max(0, math.min(1, tt or 0))
-  local a = 1 - tt
-  local spell = fx.spell
-  local R = fx.radius or 48
-  local x, y = math.floor(fx.x + 0.5), math.floor(fx.y + 0.5)
-  if spell == "frostnova" then
-    local rad = 12 + tt * R
-    for i = 0, 17 do
-      local ang = i / 18 * math.pi * 2
-      love.graphics.setColor(0.62, 0.92, 1, a)
-      love.graphics.rectangle("fill", math.floor(x + math.cos(ang) * rad), math.floor(y + math.sin(ang) * rad * 0.5), 3, 3)
-    end
-    for i = 0, 5 do
-      local ang = i / 6 * math.pi * 2
-      local px = math.floor(x + math.cos(ang) * rad * 0.65)
-      local py = math.floor(y + math.sin(ang) * rad * 0.32)
-      love.graphics.setColor(0.9, 1, 1, a)
-      love.graphics.rectangle("fill", px, py - 8, 2, 8)
-    end
-  elseif spell == "blizzard" then
-    local rad = R * (0.7 + 0.15 * math.sin(tt * 8))
-    for ring = 1, 3 do
-      local rr = rad * ring / 3
-      for i = 0, 13 do
-        local ang = i / 14 * math.pi * 2 + tt * (ring == 2 and -3 or 2)
-        local px = math.floor(x + math.cos(ang) * rr)
-        local py = math.floor(y + math.sin(ang) * rr * 0.48 + ((tt * 20 + ring * 4) % 12))
-        love.graphics.setColor(0.75, 0.88, 1, a * 0.85)
-        love.graphics.rectangle("fill", px, py, 2, 2)
+  if not fx or not fx.sheet then return end
+  local age = fx.age or 0
+  local scale = fx.scale or 1
+  Sprites.drawVfx(fx.sheet, fx.x, fx.y, age, scale, 0)
+  if fx.layers then
+    for _, layer in ipairs(fx.layers) do
+      local id = layer
+      local layerScale = scale
+      if type(layer) == "table" then
+        id = layer.id
+        layerScale = layer.scale or scale
       end
-    end
-  elseif spell == "blaze" then
-    local rad = 10 + tt * R
-    for i = 0, 13 do
-      local ang = i / 14 * math.pi * 2
-      local px = math.floor(x + math.cos(ang) * rad)
-      local py = math.floor(y + math.sin(ang) * rad * 0.5)
-      local h = 5 + (i % 3) * 4
-      love.graphics.setColor(1, 0.28 + (i % 2) * 0.35, 0.04, a)
-      love.graphics.rectangle("fill", px, py - h, 3, h)
-    end
-    love.graphics.setColor(1, 0.85, 0.3, a)
-    love.graphics.rectangle("fill", x - 3, y - 3, 6, 6)
-  elseif spell == "core" then
-    local rad = 14 + tt * R
-    love.graphics.setColor(1, 0.9, 0.45, a)
-    love.graphics.rectangle("fill", x - 5, y - 5, 10, 10)
-    for i = 0, 15 do
-      local ang = i / 16 * math.pi * 2
-      local px = math.floor(x + math.cos(ang) * rad)
-      local py = math.floor(y + math.sin(ang) * rad * 0.5)
-      love.graphics.setColor(1, 0.22, 0.04, a)
-      love.graphics.rectangle("fill", px, py, 4, 4)
-      love.graphics.setColor(1, 0.55, 0.08, a * 0.9)
-      love.graphics.rectangle("fill", math.floor(x + math.cos(ang) * rad * 0.45), math.floor(y + math.sin(ang) * rad * 0.22), 2, 2)
-    end
-  elseif spell == "orbhit" then
-    local rad = 3 + tt * 8
-    love.graphics.setColor(0.7, 0.5, 1, a)
-    love.graphics.rectangle("fill", x - rad, y - 1, rad * 2, 2)
-    love.graphics.rectangle("fill", x - 1, y - rad, 2, rad * 2)
-  elseif spell == "icehit" then
-    for i = 0, 5 do
-      local ang = i / 6 * math.pi * 2
-      local len = 5 + tt * 16
-      love.graphics.setColor(0.75, 0.98, 1, a)
-      love.graphics.rectangle("fill", math.floor(x + math.cos(ang) * len), math.floor(y + math.sin(ang) * len), 3, 3)
-    end
-  elseif spell == "firehit" then
-    local rad = (fx.small and 5 or 9) + tt * (fx.small and 10 or 20)
-    for i = 0, 7 do
-      local ang = i / 8 * math.pi * 2 + tt
-      love.graphics.setColor(1, 0.38, 0.05, a)
-      love.graphics.rectangle("fill", math.floor(x + math.cos(ang) * rad), math.floor(y + math.sin(ang) * rad), 3, 3)
-    end
-    love.graphics.setColor(1, 0.92, 0.5, a)
-    love.graphics.rectangle("fill", x - 2, y - 2, 4, 4)
-  elseif spell == "splash" then
-    local rad = 8 + tt * R
-    for i = 0, 7 do
-      local ang = i / 8 * math.pi * 2
-      love.graphics.setColor(0.62, 0.32, 1, a)
-      love.graphics.rectangle("fill", math.floor(x + math.cos(ang) * rad), math.floor(y + math.sin(ang) * rad * 0.55), 3, 3)
-    end
-  elseif spell == "cast" then
-    local ice = fx.tint == "ice"
-    for i = 0, 4 do
-      love.graphics.setColor(ice and 0.65 or 1, ice and 0.95 or 0.45, ice and 1 or 0.08, a)
-      love.graphics.rectangle("fill", x - 8 + i * 4, math.floor(y - tt * 20 - i * 3), 2, 2)
+      Sprites.drawVfx(id, fx.x, fx.y, age, layerScale, 0)
     end
   end
 end
