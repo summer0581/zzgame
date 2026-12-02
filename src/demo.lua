@@ -145,6 +145,10 @@ function Demo.detect(argv)
       Demo.shotsV182 = true
       return true
     end
+    if a == "--shots-v183" then
+      Demo.shotsV183 = true
+      return true
+    end
   end
   return false
 end
@@ -341,6 +345,10 @@ function Demo.start()
     Demo.state = "v182_idle"
     Demo.t = 0
     print("[demo] capturing v0.18.2 arrow direction shots")
+  elseif Demo.shotsV183 then
+    Demo.state = "v183_first"
+    Demo.t = 0
+    print("[demo] capturing v0.18.3 per-wave nudge shots")
   elseif Demo.shotsV071 or Demo.shotsV072 then
     Demo.state = "v071_compare"
     Demo.t = 0
@@ -1281,10 +1289,10 @@ local function runSelftest()
     end
   end
 
-  if Version.string ~= "0.18.2" then
-    fail("version should be 0.18.2, got " .. tostring(Version.string))
+  if Version.string ~= "0.18.3" then
+    fail("version should be 0.18.3, got " .. tostring(Version.string))
   else
-    ok("version string is 0.18.2")
+    ok("version string is 0.18.3")
   end
   do
     local function ends(r)
@@ -2590,26 +2598,102 @@ local function runSelftest()
       ok("双向拨轮可以向上微调")
     end
 
+    local quiet = {
+      {"shield", "spear", "bow"},
+      {"mage", "cavalry", "duelist"},
+      {"bow", "spear", "shield"},
+    }
+    local function quietSpin()
+      Game.gold = math.max(Game.gold or 0, 9000)
+      Game.mode = "recruit"
+      Game.phase = "idle"
+      if not Game.beginSpin({ forcedGrid = quiet }) then return false end
+      Game.resolveSpin()
+      Game.phase = "idle"
+      return true
+    end
+    Game.reset()
+    Game.gold = 9000
+    if not quietSpin() or Game.nudges ~= 1 or not Game.waveNudgeGranted then
+      fail("本波第一次停下应只有 1 次微调，实际 " .. tostring(Game.nudges))
+    elseif not quietSpin() or Game.nudges ~= 1 then
+      fail("没用掉的微调应留在本波，实际 " .. tostring(Game.nudges))
+    else
+      Game.nudges = 0
+      if not quietSpin() or Game.nudges ~= 0 then
+        fail("用掉之后，本波再转不应再给基础微调，实际 " .. tostring(Game.nudges))
+      else
+        ok("本波默认只有 1 次微调，用掉不再补，没用会留下")
+      end
+    end
+
+    Game.reset()
+    Game.gold = 9000
+    quietSpin()
+    Game.mode = "victory"
+    Game.nextWave()
+    if (Game.nudges or 0) ~= 0 or Game.waveNudgeGranted then
+      fail("没有余拨积存时，换波应清掉微调")
+    elseif not quietSpin() or Game.nudges ~= 1 then
+      fail("新的一波第一次停下应再给 1 次，实际 " .. tostring(Game.nudges))
+    else
+      ok("没有余拨积存时，新的一波重新给 1 次")
+    end
+
     Game.reset()
     Game.gold = 9000
     Game.cores.bank = true
     Game.nudges = 5
-    Game.nudgeBank = 0
-    if not Game.beginSpin({ forcedGrid = {
-      {"shield", "spear", "bow"},
-      {"mage", "cavalry", "duelist"},
-      {"bow", "spear", "shield"},
-    } }) then
-      fail("积存测试没能开始转动")
+    Game.mode = "victory"
+    Game.nextWave()
+    if Game.nudges ~= 3 then
+      fail("余拨积存带进下一波应封顶 3，实际 " .. tostring(Game.nudges))
+    elseif not quietSpin() or Game.nudges ~= 4 then
+      fail("积存 3 次加上新波的 1 次应是 4，实际 " .. tostring(Game.nudges))
     else
-      if Game.nudgeBank ~= 3 then
-        fail("余拨积存上限应是 3，实际 " .. tostring(Game.nudgeBank))
-      end
-      Game.resolveSpin()
-      if Game.nudges ~= 4 then
-        fail("积存 3 次加上本次 1 次应是 4，实际 " .. tostring(Game.nudges))
+      ok("余拨积存带到后面的波，并加上那一波的 1 次")
+    end
+
+    Game.reset()
+    Game.gold = 9000
+    Game.cores.redial = true
+    if not quietSpin() or Game.nudges ~= 2 then
+      fail("复拨轮第一转应是 2 次，实际 " .. tostring(Game.nudges))
+    else
+      Game.nudges = 0
+      if not quietSpin() or Game.nudges ~= 1 then
+        fail("复拨轮在本波后面的转只应再加 1 次，实际 " .. tostring(Game.nudges))
       else
-        ok("余拨积存最多留下 3 次")
+        ok("复拨轮第一转是 2 次，之后每次只加 1 次")
+      end
+    end
+
+    Game.reset()
+    Game.gold = 9000
+    Game.cores.dryfill = true
+    if not quietSpin() or Game.nudges ~= 2 then
+      fail("空转补拨应在基础 1 次上再加 1 次，实际 " .. tostring(Game.nudges))
+    else
+      ok("空转补拨会立刻多 1 次")
+    end
+
+    Game.reset()
+    Game.gold = 9000
+    Game.cores.misskeep = true
+    if not quietSpin() then
+      fail("落空留拨没能转动")
+    else
+      local before = Game.nudges
+      Game.nudge(1, 1)
+      if (Game.nudgeCarry or 0) ~= 1 then
+        fail("没有连成新线时，落空留拨应记下 1 次")
+      else
+        Game.phase = "idle"
+        if not quietSpin() or Game.nudges ~= before then
+          fail("落空留拨应在下次停下补回 1 次，实际 " .. tostring(Game.nudges))
+        else
+          ok("落空留拨会在下次转动补 1 次")
+        end
       end
     end
 
@@ -4413,6 +4497,59 @@ local function updateV170(dt)
   end
 end
 
+local function updateV183(dt)
+  Demo.t = Demo.t + dt
+  local s = Demo.state
+  local quiet = {
+    {"shield", "spear", "bow"},
+    {"mage", "cavalry", "duelist"},
+    {"bow", "spear", "shield"},
+  }
+  local function stopQuiet()
+    Game.gold = 9000
+    Game.mode = "recruit"
+    Game.phase = "idle"
+    Game.beginSpin({ forcedGrid = quiet })
+    Game.resolveSpin()
+    Game.phase = "idle"
+    Game.message = ""
+  end
+  if s == "v183_first" and Demo.t >= 0.1 then
+    Game.reset()
+    stopQuiet()
+    Demo.state = "v183_first_shot"
+    Demo.t = 0
+  elseif s == "v183_first_shot" and Demo.t >= 0.3 then
+    Demo.request("v183-first.png")
+    Demo.state = "v183_keep"
+    Demo.t = 0
+  elseif s == "v183_keep" and Demo.t >= 0.05 then
+    stopQuiet()
+    Demo.state = "v183_keep_shot"
+    Demo.t = 0
+  elseif s == "v183_keep_shot" and Demo.t >= 0.3 then
+    Demo.request("v183-keep.png")
+    Demo.state = "v183_spent"
+    Demo.t = 0
+  elseif s == "v183_spent" and Demo.t >= 0.05 then
+    Game.reset()
+    stopQuiet()
+    Game.nudge(1, 1)
+    Game.phase = "idle"
+    stopQuiet()
+    Demo.state = "v183_spent_shot"
+    Demo.t = 0
+  elseif s == "v183_spent_shot" and Demo.t >= 0.3 then
+    Demo.request("v183-spent.png")
+    Demo.state = "v183_done"
+    Demo.t = 0
+  elseif s == "v183_done" and Demo.t >= 0.2 and not Demo.pending then
+    Demo.done = true
+    print("[demo] v0.18.3 nudge shots done")
+    love.event.quit()
+  end
+end
+
 local function updateV182(dt)
   Demo.t = Demo.t + dt
   local s = Demo.state
@@ -4617,6 +4754,10 @@ end
 
 function Demo.update(dt)
   if not Demo.enabled or Demo.done then return end
+  if Demo.shotsV183 then
+    updateV183(dt)
+    return
+  end
   if Demo.shotsV182 then
     updateV182(dt)
     return

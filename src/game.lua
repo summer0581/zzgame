@@ -77,7 +77,7 @@ Game.CORE_DEFS = {
   },
   bank = {
     id = "bank", short = "积存", name = "余拨积存",
-    desc = "没用完的微调会留到同一局后面的转动，最多积存 3 次。",
+    desc = "本波没用完的微调会带到后面的波，最多积存 3 次。没有这个核心时，本波结束就清掉。",
   },
   twincol = {
     id = "twincol", short = "双列", name = "双列同拨",
@@ -182,6 +182,7 @@ function Game.reset()
   Game.nudges = 0
   Game.nudgeBank = 0
   Game.nudgeCarry = 0
+  Game.waveNudgeGranted = false
   Game.awardedLines = {}
   Game.lockedCol = nil
   Game.legendDry = 0
@@ -739,12 +740,6 @@ function Game.beginSpin(opts)
     return false
   end
 
-  if Game.cores.bank then
-    Game.nudgeBank = math.min(3, (Game.nudgeBank or 0) + (Game.nudges or 0))
-  else
-    Game.nudgeBank = 0
-  end
-  Game.nudges = 0
   Game.forceWinNudge = false
 
   local cost = Game.currentCost()
@@ -953,12 +948,14 @@ function Game.payWins(wins, reason)
 end
 
 function Game.grantNudges(drySpin)
-  local n = 1
+  local n = Game.nudges or 0
+  if not Game.waveNudgeGranted then
+    n = n + 1
+    Game.waveNudgeGranted = true
+  end
   if Game.cores and Game.cores.redial then n = n + 1 end
   n = n + (Game.nudgeCarry or 0)
-  n = n + (Game.nudgeBank or 0)
   Game.nudgeCarry = 0
-  Game.nudgeBank = 0
   if drySpin and Game.cores and Game.cores.dryfill then n = n + 1 end
   Game.nudges = n
   local lastSpin = (Game.spinIndex or 0) >= (Game.maxSpins or 0) and (Game.freeSpins or 0) <= 0
@@ -987,7 +984,7 @@ function Game.resolveSpin()
   local paid, total, isBig = Game.payWins(wins, "spin")
   Game.grantNudges(#paid == 0)
   if (Game.nudges or 0) > 0 then
-    Game.message = (Game.message or "") .. "  剩余微调 " .. Game.nudges .. " 次"
+    Game.message = (Game.message or "") .. "  本波剩余微调 " .. Game.nudges .. " 次"
   end
   syncReels()
   return wins, total, isBig
@@ -996,7 +993,7 @@ end
 function Game.canNudge()
   if Game.mode ~= "recruit" then return false, "现在不能微调" end
   if Game.phase == "spinning" then return false, "正在转动" end
-  if (Game.nudges or 0) <= 0 then return false, "没有剩余微调" end
+  if (Game.nudges or 0) <= 0 then return false, "本波没有剩余微调" end
   return true
 end
 
@@ -1070,7 +1067,7 @@ function Game.nudge(col, dir)
   end
   if #unpaid == 0 then
     if Game.cores and Game.cores.misskeep then Game.nudgeCarry = 1 end
-    Game.message = "微调没有新的连线。剩余 " .. Game.nudges .. " 次"
+    Game.message = "微调没有新的连线。本波剩余微调 " .. Game.nudges .. " 次"
     Audio.play("stop")
     syncReels()
     return true
@@ -1087,7 +1084,7 @@ function Game.nudge(col, dir)
     end
   end
   Game.payWins(wins, "nudge")
-  Game.message = (Game.message or "") .. "  剩余微调 " .. Game.nudges .. " 次"
+  Game.message = (Game.message or "") .. "  本波剩余微调 " .. Game.nudges .. " 次"
   syncReels()
   return true
 end
@@ -1261,6 +1258,14 @@ function Game.nextWave()
   Game.costDiscount = 0
   Game.goldtoothUsedThisWave = false
   Game.lockedCol = nil
+  if Game.cores and Game.cores.bank then
+    Game.nudges = math.min(3, Game.nudges or 0)
+  else
+    Game.nudges = 0
+  end
+  Game.nudgeBank = 0
+  Game.waveNudgeGranted = false
+  Game.forceWinNudge = false
   Game.mode = "recruit"
   Game.phase = "idle"
   Game.lastWins = {}

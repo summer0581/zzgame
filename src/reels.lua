@@ -361,7 +361,7 @@ function Reels.drawNudgeChrome()
   end
   love.graphics.setFont(Fonts.smallB)
   love.graphics.setColor(1, 0.94, 0.72, 1)
-  local label = "剩余微调 " .. tostring(Game.nudges or 0) .. " 次   1/2/3 向下"
+  local label = "本波剩余微调 " .. tostring(Game.nudges or 0) .. " 次   1/2/3 向下"
   if Game.cores and Game.cores.bothway then
     label = label .. "   A/S/D 向上"
   end
