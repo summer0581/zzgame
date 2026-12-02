@@ -242,10 +242,12 @@ function Battle.canPlace()
 end
 
 -- `record` is a unit table already populated by Units.applyStats.
-function Battle.placeAt(record, x, y)
+function Battle.placeAt(record, x, y, opts)
+  opts = opts or {}
   if Battle.running then return false, "战斗中不能调整阵容" end
   if not record or not record.symbol then return false, "无法布置" end
-  if not Battle.canPlace() then return false, "阵地已满" end
+  -- The cap blocks a new spin. A spin that already hit still lands everyone.
+  if not opts.overCap and not Battle.canPlace() then return false, "阵地已满" end
   local nx, ny = findOpen(x, y, nil)
   if not nx then return false, "这里太挤了" end
   record.id = record.id or Battle.nextId
@@ -311,7 +313,8 @@ end
 
 -- Preferred standing spots: ranged on the left, melee on the right,
 -- a few nearby ground lines so eight soldiers still have air between them.
-function Battle.spreadAnchor(u)
+function Battle.spreadAnchor(u, gap)
+  gap = gap or Battle.roomGap()
   local d = T.deploy
   local rows = { 0.56, 0.36, 0.76 }
   local cols = (u and u.melee) and { 0.82, 0.50, 0.18 } or { 0.18, 0.50, 0.82 }
@@ -320,14 +323,14 @@ function Battle.spreadAnchor(u)
       local x = d.x + d.w * xf
       local y = d.y + d.h * yf
       x, y = Battle.clampTo(d, x, y, 20)
-      if Battle.pointClear(x, y, nil, Battle.roomGap()) then
+      if Battle.pointClear(x, y, nil, gap) then
         return x, y
       end
     end
   end
   local ax = d.x + d.w * ((u and u.melee) and 0.82 or 0.18)
   local ay = d.y + d.h * 0.56
-  return Battle.findRoom(ax, ay, nil, Battle.roomGap())
+  return Battle.findRoom(ax, ay, nil, gap)
 end
 
 function Battle.moveUnit(unit, x, y)
@@ -2011,7 +2014,7 @@ function Battle.drawField()
     love.graphics.print("布置区", d.x + 8, d.y + 6)
     love.graphics.setFont(Fonts.tiny)
     love.graphics.setColor(0.90, 0.85, 0.65, 0.7)
-    love.graphics.print("近战靠右、远程靠左  最多 " .. T.fieldCap .. " 人", d.x + 70, d.y + 8)
+    love.graphics.print("近战靠右、远程靠左  满 " .. T.fieldCap .. " 人请先合成再转", d.x + 70, d.y + 8)
   end
 
   -- Range indicator for the selected ranged unit (or the unit being placed).

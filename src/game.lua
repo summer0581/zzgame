@@ -352,16 +352,22 @@ function Game.armyEditable()
     and not Game.coreOffer
 end
 
-function Game.deployFresh(u)
+function Game.deployFresh(u, opts)
+  opts = opts or {}
   if not u or Battle.running then return false, "现在不能上场" end
-  if not Battle.canPlace() then return false, "阵地已满" end
+  if not opts.overCap and not Battle.canPlace() then return false, "阵地已满" end
   Game.removeFromBench(u)
   local x, y = Battle.spreadAnchor(u)
+  if not x and opts.overCap then
+    -- Still inside the deploy zone, still not stacked. Only used when 112px has no hole.
+    x, y = Battle.spreadAnchor(u, 96)
+    if not x then x, y = Battle.spreadAnchor(u, 84) end
+  end
   if not x then
     Game.bench[#Game.bench + 1] = u
     return false, "这里太挤了"
   end
-  local ok, err = Battle.placeAt(u, x, y)
+  local ok, err = Battle.placeAt(u, x, y, opts)
   if not ok then
     Game.bench[#Game.bench + 1] = u
     return false, err or "无法上场"
@@ -685,7 +691,7 @@ function Game.resolveSpin()
     total = total + w.payout
     local fresh = Game.recruit(w.symbol, 1)
     for _, u in ipairs(fresh) do
-      local placed = Game.deployFresh(u)
+      local placed = Game.deployFresh(u, { overCap = true })
       if placed then
         deployed = deployed + 1
       else

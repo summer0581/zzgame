@@ -117,6 +117,10 @@ function Demo.detect(argv)
       Demo.shotsV140 = true
       return true
     end
+    if a == "--shots-v150" then
+      Demo.shotsV150 = true
+      return true
+    end
   end
   return false
 end
@@ -285,6 +289,10 @@ function Demo.start()
     Demo.v140step = "pose"
     Demo.t = 0
     print("[demo] capturing v0.14.0 class PVFX shots")
+  elseif Demo.shotsV150 then
+    Demo.state = "v150_over"
+    Demo.t = 0
+    print("[demo] capturing v0.15.0 over-cap deploy shots")
   elseif Demo.shotsV071 or Demo.shotsV072 then
     Demo.state = "v071_compare"
     Demo.t = 0
@@ -948,6 +956,125 @@ local function runSelftest()
     end
   end
 
+  do
+    local function fresh()
+      Game.reset()
+      Game.gold = 8000
+      Game.freeSpins = 0
+      Game.bench = {}
+      Game.phase = "idle"
+      Game.mode = "recruit"
+      Battle.resetRun()
+      Battle.prepare(1)
+    end
+    local function fill(n)
+      for _ = 1, n do
+        local u = Game.recruit("shield", 1, { level = 1 })[1]
+        if not Game.deployFresh(u) then return false end
+      end
+      return Battle.fieldCount() == n and #Game.bench == 0
+    end
+    local function spreadOk()
+      local minD = 1e9
+      for i, a in ipairs(Battle.units) do
+        if not Battle.inDeploy(a.x, a.y) then return false, "outside" end
+        for j = i + 1, #Battle.units do
+          local d = U.dist(a.x, a.y, Battle.units[j].x, Battle.units[j].y)
+          if d < minD then minD = d end
+        end
+      end
+      if minD < 80 then return false, string.format("stacked %.1f", minD) end
+      return true, minD
+    end
+    local function spinThree()
+      local before = Battle.fieldCount()
+      if not Game.beginSpin({ forcedGrid = Game.forcedWinGrid() }) then
+        return false, "spin did not start"
+      end
+      if Game.phase ~= "spinning" then
+        return false, "spin was cut off"
+      end
+      local wins = Game.resolveSpin()
+      Game.endCelebrate()
+      if not wins or #wins ~= 3 then
+        return false, "expected 3 wins, got " .. tostring(wins and #wins)
+      end
+      if Battle.fieldCount() ~= before + 3 then
+        return false, "count " .. tostring(Battle.fieldCount()) .. " from " .. tostring(before)
+      end
+      if #Game.bench ~= 0 then
+        return false, "someone was left off the field"
+      end
+      local okSpread, why = spreadOk()
+      if not okSpread then return false, why end
+      return true, why
+    end
+
+    fresh()
+    if not fill(6) then
+      fail("could not place 6 soldiers")
+    else
+      local okSpin, why = spinThree()
+      if not okSpin then
+        fail("6 人摇出 3 人应全部上场: " .. tostring(why))
+      else
+        ok("场上 6 人再摇出 3 人，9 人都在场上，间距 " .. string.format("%.0f", why))
+      end
+    end
+
+    fresh()
+    if not fill(7) then
+      fail("could not place 7 soldiers")
+    else
+      local okSpin, why = spinThree()
+      if not okSpin then
+        fail("已开始的转动结束时应全部放下: " .. tostring(why))
+      elseif Game.canSpin() then
+        fail("超过 8 人之后不应再开新转")
+      else
+        ok("场上 7 人摇出 3 人，10 人都在场上，间距 " .. string.format("%.0f", why))
+        local crowd = {}
+        for _, u in ipairs(Battle.units) do crowd[#crowd + 1] = u end
+        Game.tryMerge(crowd[1], crowd[2], "level")
+        Game.classOffer = nil
+        if Battle.fieldCount() ~= 9 or Game.canSpin() then
+          fail("合成到 9 人时仍不能转, count=" .. tostring(Battle.fieldCount()))
+        else
+          Game.tryMerge(crowd[3], crowd[4], "level")
+          Game.classOffer = nil
+          if Battle.fieldCount() ~= 8 or Game.canSpin() then
+            fail("合成到 8 人时仍不能转, count=" .. tostring(Battle.fieldCount()))
+          else
+            Game.tryMerge(crowd[5], crowd[6], "level")
+            Game.classOffer = nil
+            if Battle.fieldCount() ~= 7 or not Game.canSpin() then
+              fail("合成到 7 人后应能再转, count=" .. tostring(Battle.fieldCount()))
+            else
+              ok("合成降到 7 人后可以再转")
+            end
+          end
+        end
+      end
+    end
+
+    fresh()
+    if not fill(8) then
+      fail("could not place 8 soldiers")
+    else
+      Game.freeSpins = 1
+      local gold = Game.gold
+      local blocked, why = Game.canSpin()
+      local started = Game.beginSpin()
+      if blocked or started or Game.gold ~= gold or Game.freeSpins ~= 1 or Game.phase ~= "idle" then
+        fail("满 8 人时免费转也不该开始, why=" .. tostring(why))
+      elseif why ~= "阵地已满，请先合成" then
+        fail("满员提示应是请先合成, got " .. tostring(why))
+      else
+        ok("场上已有 8 人时不能开新转，也不扣金币")
+      end
+    end
+  end
+
   -- 5) Combat: free movement, front/back, range limit, win
   Game.reset()
   Game.bench = {}
@@ -1104,10 +1231,10 @@ local function runSelftest()
     end
   end
 
-  if Version.string ~= "0.14.0" then
-    fail("version should be 0.14.0, got " .. tostring(Version.string))
+  if Version.string ~= "0.15.0" then
+    fail("version should be 0.15.0, got " .. tostring(Version.string))
   else
-    ok("version string is 0.14.0")
+    ok("version string is 0.15.0")
   end
 
   do
@@ -3547,8 +3674,74 @@ local function updateV140(dt)
   end
 end
 
+local function fillShields(n)
+  for _ = 1, n do
+    local u = Game.recruit("shield", 1, { level = 1 })[1]
+    Game.deployFresh(u)
+  end
+end
+
+local function updateV150(dt)
+  Demo.t = Demo.t + dt
+  local s = Demo.state
+  if s == "v150_over" and Demo.t >= 0.05 then
+    Game.reset()
+    Game.bench = {}
+    Game.gold = 8000
+    Game.phase = "idle"
+    Game.mode = "recruit"
+    Battle.resetRun()
+    Battle.prepare(1)
+    UI.codexOpen = false
+    UI.coreDetailOpen = false
+    Game.classOffer = nil
+    Game.mergeOffer = nil
+    Game.banners = {}
+    fillShields(7)
+    Game.beginSpin({ forcedGrid = Game.forcedWinGrid() })
+    Game.resolveSpin()
+    Game.endCelebrate()
+    Game.banners = {}
+    Game.message = "摇出的 3 名士兵都在场上"
+    Demo.state = "v150_over_shot"
+    Demo.t = 0
+  elseif s == "v150_over_shot" and Demo.t >= 0.35 then
+    Demo.request("v150-over.png")
+    Demo.state = "v150_full"
+    Demo.t = 0
+  elseif s == "v150_full" and Demo.t >= 0.05 then
+    Game.reset()
+    Game.bench = {}
+    Game.gold = 8000
+    Game.phase = "idle"
+    Game.mode = "recruit"
+    Battle.resetRun()
+    Battle.prepare(1)
+    Game.classOffer = nil
+    Game.mergeOffer = nil
+    Game.banners = {}
+    fillShields(8)
+    Game.phase = "idle"
+    Game.message = "阵地已满，请先合成"
+    Demo.state = "v150_full_shot"
+    Demo.t = 0
+  elseif s == "v150_full_shot" and Demo.t >= 0.35 then
+    Demo.request("v150-full.png")
+    Demo.state = "v150_done"
+    Demo.t = 0
+  elseif s == "v150_done" and Demo.t >= 0.3 and not Demo.pending then
+    Demo.done = true
+    print("[demo] v0.15.0 shots done")
+    love.event.quit()
+  end
+end
+
 function Demo.update(dt)
   if not Demo.enabled or Demo.done then return end
+  if Demo.shotsV150 then
+    updateV150(dt)
+    return
+  end
   if Demo.shotsV140 then
     updateV140(dt)
     return
