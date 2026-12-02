@@ -113,6 +113,10 @@ function Demo.detect(argv)
       Demo.shotsV130 = true
       return true
     end
+    if a == "--shots-v140" then
+      Demo.shotsV140 = true
+      return true
+    end
   end
   return false
 end
@@ -275,6 +279,12 @@ function Demo.start()
     Demo.state = "v130_basic"
     Demo.t = 0
     print("[demo] capturing v0.13.0 mage PVFX shots")
+  elseif Demo.shotsV140 then
+    Demo.state = "v140"
+    Demo.v140i = 1
+    Demo.v140step = "pose"
+    Demo.t = 0
+    print("[demo] capturing v0.14.0 class PVFX shots")
   elseif Demo.shotsV071 or Demo.shotsV072 then
     Demo.state = "v071_compare"
     Demo.t = 0
@@ -1094,10 +1104,10 @@ local function runSelftest()
     end
   end
 
-  if Version.string ~= "0.13.0" then
-    fail("version should be 0.13.0, got " .. tostring(Version.string))
+  if Version.string ~= "0.14.0" then
+    fail("version should be 0.14.0, got " .. tostring(Version.string))
   else
-    ok("version string is 0.13.0")
+    ok("version string is 0.14.0")
   end
 
   do
@@ -1978,6 +1988,213 @@ local function runSelftest()
     end
     if unique then
       ok("八种法师画面用的是彼此不同的素材帧")
+    end
+    Battle.running = false
+    Battle.resetRun()
+  end
+
+  do
+    local Classes = require "src.classes"
+    local Pvfx = require "src.pvfx"
+    if Pvfx.mage.basic.flight ~= "projectiles/arcane-bolt-flight"
+        or Pvfx.mage.blizzard.scale ~= 2
+        or Pvfx.mage.frost.sheet ~= "ice/frost-nova"
+        or Pvfx.mage.cinder.flight ~= "projectiles/fireball-flight"
+        or Pvfx.mage.core.sheet ~= "fire/phoenix-burst" then
+      fail("法师 v0.13.0 的特效映射被改了")
+    else
+      ok("法师特效映射保持 v0.13.0")
+    end
+    local jobs = {
+      { "shield", "bastion", 1 }, { "shield", "thorn", 1 }, { "shield", "gate", 2 },
+      { "shield", "bulwark", 2 }, { "shield", "briar", 2 }, { "shield", "pike", 2 },
+      { "spear", "breaker", 1 }, { "spear", "lancer", 1 }, { "spear", "sunpierce", 2 },
+      { "spear", "quake", 2 }, { "spear", "rush", 2 }, { "spear", "flurry", 2 },
+      { "bow", "volley", 1 }, { "bow", "hawk", 1 }, { "bow", "cloud", 2 },
+      { "bow", "squad", 2 }, { "bow", "rapid", 2 }, { "bow", "burst", 2 },
+      { "cavalry", "vanguard", 1 }, { "cavalry", "hammer", 1 }, { "cavalry", "captain", 2 },
+      { "cavalry", "breakcav", 2 }, { "cavalry", "siege", 2 }, { "cavalry", "bannercav", 2 },
+      { "duelist", "saint", 1 }, { "duelist", "shade", 1 }, { "duelist", "blood", 2 },
+      { "duelist", "execute", 2 }, { "duelist", "flash", 2 }, { "duelist", "twin", 2 },
+      { "joker", "fate", 1 }, { "joker", "trick", 1 }, { "joker", "weaver", 2 },
+      { "joker", "aid", 2 }, { "joker", "boom", 2 }, { "joker", "hex", 2 },
+    }
+    local function setupJob(symbol, classId, tier)
+      Battle.resetRun()
+      Battle.running = true
+      Battle.intro = 0
+      Battle.queue = {}
+      Battle.outcome = nil
+      Battle.fx = {}
+      Battle.projectiles = {}
+      local u = Units.newRecord(symbol, {
+        level = (tier or 0) >= 2 and 14 or 8,
+        classId = classId,
+        classTier = tier or 1,
+      })
+      Units.applyStats(u)
+      u.x, u.y = 480, 420
+      u.alive = true
+      u.cd = 0
+      u.skillCd = 99
+      u.range = 900
+      u.pending = nil
+      u.hits = 0
+      local e = {
+        alive = true, x = 780, y = 420, hp = 9000, maxHp = 9000,
+        atk = 1, kind = "slime", color = {1, 0.3, 0.2, 1},
+      }
+      Battle.units = { u }
+      Battle.enemies = { e }
+      u.target = e
+      return u
+    end
+    local function sigOf(tag)
+      local parts = {}
+      for _, f in ipairs(Battle.fx) do
+        if f.kind == "spell" and f.tag == tag then
+          local info = Sprites.vfxInfo(f.sheet)
+          if not info or not info.image or (info.frames or 0) < 2 then
+            return nil, "缺表 " .. tostring(f.sheet)
+          end
+          parts[#parts + 1] = string.format("%s@%s+%s", f.sheet, tostring(f.scale or 1), tostring(f.delay or 0))
+        end
+      end
+      local flights = {}
+      for _, p in ipairs(Battle.projectiles) do
+        local info = Sprites.vfxInfo(p.sheet)
+        if not info or not info.image or (info.frames or 0) < 2 then
+          return nil, "缺弹 " .. tostring(p.sheet)
+        end
+        flights[#flights + 1] = p.sheet
+      end
+      table.sort(parts)
+      table.sort(flights)
+      return table.concat(parts, "|") .. "#" .. table.concat(flights, ","), nil
+    end
+    local function pumpBasic(u)
+      for _ = 1, 50 do
+        u.cd = 0
+        u.skillCd = 99
+        Battle.update(0.05)
+        if u.melee then
+          for _, f in ipairs(Battle.fx) do
+            if f.tag == "basic" then return true end
+          end
+        elseif #Battle.projectiles > 0 then
+          return true
+        end
+      end
+      return false
+    end
+    local basics = {}
+    local function grabBasic(symbol, classId, tier, key)
+      local u = setupJob(symbol, classId, tier)
+      if not pumpBasic(u) then
+        fail(key .. " 普攻没有放出素材")
+        basics[key] = ""
+        return
+      end
+      local sig, err = sigOf("basic")
+      if not sig or sig == "#" then
+        fail(key .. " 普攻画面无效 " .. tostring(err))
+        basics[key] = ""
+      else
+        basics[key] = sig
+      end
+    end
+    grabBasic("shield", nil, 0, "shield")
+    grabBasic("spear", nil, 0, "spear")
+    grabBasic("bow", nil, 0, "bow")
+    grabBasic("cavalry", nil, 0, "cavalry")
+    grabBasic("cavalry", "hammer", 1, "cavalryHammer")
+    grabBasic("duelist", nil, 0, "duelist")
+    grabBasic("joker", nil, 0, "joker")
+    if basics.cavalry ~= "" and basics.cavalry == basics.cavalryHammer then
+      fail("枪骑和锤骑的普攻不该是同一套画面")
+    end
+    local seen = {}
+    local allDistinct = true
+    for _, job in ipairs(jobs) do
+      local symbol, id, tier = job[1], job[2], job[3]
+      local u = setupJob(symbol, id, tier)
+      local def = Classes.byId[id].active
+      local a = u.active
+      if not a or a.cd ~= def.cd or a.power ~= def.power or a.radius ~= def.radius
+          or a.count ~= def.count or a.length ~= def.length or a.width ~= def.width
+          or a.dur ~= def.dur or a.block ~= def.block or a.kind ~= def.kind then
+        fail(id .. " 的伤害或冷却被改了")
+        allDistinct = false
+      end
+      Battle.fx = {}
+      Battle.projectiles = {}
+      if not Battle.castActive(u) then
+        fail(id .. " 没有施放")
+        allDistinct = false
+      else
+        local sig, err = sigOf("skill")
+        if not sig or sig == "#" then
+          fail(id .. " 没有技能画面 " .. tostring(err))
+          allDistinct = false
+        else
+          local basicKey = symbol
+          if id == "hammer" or id == "siege" or id == "bannercav" then basicKey = "cavalryHammer" end
+          if sig == basics[basicKey] then
+            fail(id .. " 的技能画面和普攻一样")
+            allDistinct = false
+          elseif seen[sig] then
+            fail(id .. " 和 " .. seen[sig] .. " 用了同一套画面")
+            allDistinct = false
+          else
+            seen[sig] = id
+          end
+          if def.count and symbol == "bow" and id ~= "burst" and #Battle.projectiles ~= def.count then
+            fail(id .. " 箭数应是 " .. tostring(def.count) .. "，实际 " .. tostring(#Battle.projectiles))
+            allDistinct = false
+          end
+        end
+      end
+    end
+    local function sigHas(id, sheet)
+      for sig, who in pairs(seen) do
+        if who == id and sig:find(sheet, 1, true) then return true end
+      end
+      return false
+    end
+    if not sigHas("bastion", "holy/shield-bubble") or sigHas("bastion", "nature/thorn-wall") then
+      fail("铁壁格挡应该是盾光，不是荆棘")
+      allDistinct = false
+    end
+    if not sigHas("thorn", "nature/thorn-wall") or sigHas("thorn", "holy/shield-bubble") then
+      fail("棘刺反弹应该带刺，不是铁壁盾光")
+      allDistinct = false
+    end
+    if not sigHas("lancer", "wind/shock-cone") or sigHas("lancer", "impacts/ground-slam") then
+      fail("突击冲击应该是向前的冲击，不是砸地")
+      allDistinct = false
+    end
+    if not sigHas("quake", "impacts/ground-slam") or sigHas("quake", "wind/shock-cone") then
+      fail("裂地震应该是砸地，不是冲击波")
+      allDistinct = false
+    end
+    if not sigHas("aid", "holy/holy-heal") or sigHas("aid", "explosions/firework-burst") or sigHas("aid", "shadow/shadow-burst") then
+      fail("援军术应该是治疗光，不是爆炸")
+      allDistinct = false
+    end
+    if not sigHas("bannercav", "status/power-up-aura") or not sigHas("bannercav", "impacts/ground-slam") then
+      fail("战旗号令应该有加攻光环，并带一小圈震地")
+      allDistinct = false
+    end
+    if not sigHas("hawk", "projectiles/holy-lance-flight") then
+      fail("猎风点射应该是单独的一支亮箭")
+      allDistinct = false
+    end
+    if not sigHas("burst", "explosions/small-explosion") then
+      fail("爆裂箭命中后应该有爆炸")
+      allDistinct = false
+    end
+    if allDistinct then
+      ok("盾矛弓骑决斗者小丑的技能画面和普攻不同，技能之间也能分开")
     end
     Battle.running = false
     Battle.resetRun()
@@ -2994,6 +3211,51 @@ local function poseMageShot(classId, tier)
   return u, e
 end
 
+local function poseClassShot(symbol, classId, tier)
+  Game.reset()
+  Game.bench = {}
+  Battle.resetRun()
+  UI.codexOpen = false
+  UI.coreDetailOpen = false
+  Game.classOffer = nil
+  Game.awakenOffer = nil
+  Game.mergeOffer = nil
+  Game.banners = {}
+  Game.floaters = {}
+  local u = Game.recruit(symbol, 1, {
+    level = (tier or 0) >= 2 and 14 or (classId and 8 or 1),
+    classId = classId,
+    classTier = tier or (classId and 1 or 0),
+  })[1]
+  Game.removeFromBench(u)
+  u.x = T.field.x + 220
+  u.y = T.field.y + T.field.h * 0.62
+  u.homeX, u.homeY = u.x, u.y
+  u.alive = true
+  u.removed = false
+  u.facing = "E"
+  u.anim = "idle"
+  u.animT = 0
+  Battle.units = { u }
+  Battle.running = true
+  Battle.intro = 0
+  Battle.queue = {}
+  Battle.outcome = nil
+  Battle.fx = {}
+  Battle.projectiles = {}
+  local e = {
+    alive = true, x = u.x + 300, y = u.y, hp = 900, maxHp = 900,
+    atk = 1, kind = "slime", color = {0.85, 0.3, 0.25, 1},
+    name = "小兵",
+  }
+  Battle.enemies = { e }
+  u.target = e
+  u.range = 900
+  u.cd = 0
+  u.skillCd = 99
+  return u, e
+end
+
 local function holdSpellMid()
   for _, f in ipairs(Battle.fx) do
     if f.kind == "spell" and f.spell ~= "cast" and f.life then
@@ -3196,8 +3458,101 @@ local function updateV130(dt)
   end
 end
 
+local V140 = {
+  { file = "v140-shield-basic.png", symbol = "shield", basic = true, msg = "盾的普通攻击" },
+  { file = "v140-shield-guard.png", symbol = "shield", classId = "bastion", tier = 1, msg = "铁壁格挡" },
+  { file = "v140-shield-thorn.png", symbol = "shield", classId = "thorn", tier = 1, msg = "棘刺反弹" },
+  { file = "v140-spear-basic.png", symbol = "spear", basic = true, msg = "矛的普通攻击" },
+  { file = "v140-spear-shock.png", symbol = "spear", classId = "lancer", tier = 1, msg = "突击冲击" },
+  { file = "v140-spear-slam.png", symbol = "spear", classId = "quake", tier = 2, msg = "裂地震" },
+  { file = "v140-bow-basic.png", symbol = "bow", basic = true, msg = "弓的普通攻击" },
+  { file = "v140-bow-burst.png", symbol = "bow", classId = "burst", tier = 2, msg = "爆裂箭" },
+  { file = "v140-cavalry-basic.png", symbol = "cavalry", basic = true, msg = "骑兵的普通攻击" },
+  { file = "v140-cavalry-shock.png", symbol = "cavalry", classId = "vanguard", tier = 1, msg = "开路冲击" },
+  { file = "v140-cavalry-slam.png", symbol = "cavalry", classId = "hammer", tier = 1, msg = "重锤震地" },
+  { file = "v140-cavalry-banner.png", symbol = "cavalry", classId = "bannercav", tier = 2, ally = true, msg = "战旗号令" },
+  { file = "v140-duelist-basic.png", symbol = "duelist", basic = true, msg = "决斗者的普通攻击" },
+  { file = "v140-duelist-slash.png", symbol = "duelist", classId = "saint", tier = 1, msg = "饮血斩" },
+  { file = "v140-joker-basic.png", symbol = "joker", basic = true, msg = "小丑的普通攻击" },
+  { file = "v140-joker-heal.png", symbol = "joker", classId = "aid", tier = 2, heal = true, msg = "援军术" },
+  { file = "v140-joker-hex.png", symbol = "joker", classId = "hex", tier = 2, msg = "咒术" },
+  { file = "v140-joker-boom.png", symbol = "joker", classId = "boom", tier = 2, msg = "爆笑" },
+}
+
+local function updateV140(dt)
+  Demo.t = Demo.t + dt
+  local i = Demo.v140i or 1
+  local spec = V140[i]
+  if not spec then
+    if Demo.t >= 0.3 and not Demo.pending then
+      Demo.done = true
+      print("[demo] v0.14.0 shots done")
+      love.event.quit()
+    end
+    return
+  end
+  local step = Demo.v140step or "pose"
+  if step == "pose" and Demo.t >= 0.05 then
+    local u, e = poseClassShot(spec.symbol, spec.classId, spec.tier)
+    if spec.ally or spec.heal then
+      local ally = Game.recruit("shield", 1, { level = 1 })[1]
+      Game.removeFromBench(ally)
+      ally.x = u.x + (spec.heal and 90 or 160)
+      ally.y = u.y + (spec.heal and 28 or 0)
+      ally.homeX, ally.homeY = ally.x, ally.y
+      ally.alive = true
+      ally.removed = false
+      if spec.heal then
+        ally.hp = 18
+        ally.maxHp = 220
+      end
+      Battle.units = { u, ally }
+    end
+    if spec.basic then
+      for _ = 1, 50 do
+        u.cd = 0
+        u.skillCd = 99
+        Battle.update(0.04)
+        local found = false
+        for _, f in ipairs(Battle.fx) do
+          if f.tag == "basic" then found = true break end
+        end
+        if found or #Battle.projectiles > 0 then break end
+      end
+      if Battle.projectiles[1] then
+        local p = Battle.projectiles[1]
+        p.x = u.x + (e.x - u.x) * 0.55
+        p.y = u.y - 22
+        p.age = 0.14
+      end
+    else
+      u.skillCd = 0
+      Battle.castActive(u)
+    end
+    for _, f in ipairs(Battle.fx) do
+      if f.kind == "spell" and f.life then
+        local span = math.max(0.05, f.life - (f.delay or 0))
+        f.age = (f.delay or 0) + span * 0.42
+      end
+    end
+    Battle.running = false
+    Game.message = spec.msg
+    Demo.v140step = "shot"
+    Demo.t = 0
+  elseif step == "shot" and Demo.t >= 0.28 then
+    Demo.request(spec.file)
+    Demo.v140i = i + 1
+    Demo.v140step = "pose"
+    Demo.t = 0
+  end
+end
+
 function Demo.update(dt)
   if not Demo.enabled or Demo.done then return end
+  if Demo.shotsV140 then
+    updateV140(dt)
+    return
+  end
   if Demo.shotsV130 then
     updateV130(dt)
     return

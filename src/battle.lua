@@ -483,6 +483,112 @@ local function spellFx(x, y, spec, primary)
   })
 end
 
+local function partLife(unit, part, delay)
+  local life = part.life
+  local base
+  if life == "dur" then
+    local a = unit and unit.active
+    base = (a and (a.dur or a.guard)) or Pvfx.duration(part.sheet)
+  elseif type(life) == "number" then
+    base = life
+  else
+    base = Pvfx.duration(part.sheet)
+  end
+  return (delay or 0) + base
+end
+
+local function anchorOf(body, target, part)
+  local sheet = part.sheet
+  local scale = part.scale or 1
+  local clip = Pvfx.clips[sheet]
+  local anchor = part.anchor or "feet"
+  local x, y = body.x, body.y
+  if anchor == "target" then
+    local t = target or body
+    x, y = t.x, t.y - 12
+  elseif anchor == "body" then
+    y = body.y - 18
+  elseif anchor == "head" then
+    y = body.y - 36
+  elseif anchor == "shock" then
+    local px = clip and clip.px or 0
+    x = body.x + px * scale
+    y = body.y - 14
+  elseif anchor == "shock-end" then
+    local length = (body.active and body.active.length) or 120
+    x = body.x + length * 0.72
+    y = body.y - 12
+  end
+  return x, y
+end
+
+local function paintPart(unit, body, target, part, tag)
+  local repeats = part.repeats or 1
+  local gap = part.gap or 0.14
+  for i = 1, repeats do
+    local delay = (part.delay or 0) + (i - 1) * (repeats > 1 and gap or 0)
+    local x, y = anchorOf(body, target, part)
+    local rot = 0
+    if part.aim then
+      local aim = target or body
+      rot = math.atan2((aim.y or body.y) - body.y, (aim.x or body.x) - body.x) + (part.rotOff or 0)
+    end
+    addFx("spell", x, y, nil, nil, {
+      spell = part.sheet,
+      sheet = part.sheet,
+      scale = part.scale or 1,
+      rot = rot,
+      delay = delay,
+      life = partLife(unit, part, delay),
+      tag = tag or "skill",
+    })
+  end
+end
+
+local function paintParts(unit, target, parts, tag, mendAlly)
+  if not parts then return end
+  for _, part in ipairs(parts) do
+    local who = part.who or "self"
+    if who == "allies" then
+      local radius = (unit.active and unit.active.radius) or 160
+      for _, ally in ipairs(Battle.units) do
+        if ally.alive and U.dist(ally.x, ally.y, unit.x, unit.y) <= radius then
+          paintPart(unit, ally, target, part, tag)
+        end
+      end
+    elseif who == "target" then
+      if target then paintPart(unit, target, target, part, tag) end
+    elseif who == "mend" then
+      paintPart(unit, mendAlly or unit, target, part, tag)
+    else
+      paintPart(unit, unit, target, part, tag)
+    end
+  end
+end
+
+local function paintBasic(unit, target)
+  local spec = Pvfx.basicOf(unit)
+  if not spec or not spec.sheet or not target then return end
+  paintPart(unit, unit, target, spec, "basic")
+  if spec.impact then
+    paintPart(unit, target, target, {
+      sheet = spec.impact, scale = 1, anchor = "target", who = "self",
+    }, "basic")
+  end
+  if spec.dust then
+    paintPart(unit, unit, target, {
+      sheet = spec.dust, scale = 1, anchor = "feet",
+    }, "basic")
+  end
+end
+
+local function paintClassSkill(unit, target, mendAlly)
+  local sk = unit and unit.classId and Pvfx.skills[unit.classId]
+  if not sk then return false end
+  paintParts(unit, target, sk.parts, "skill", mendAlly)
+  return true
+end
+
 local function auraMultiplier(unit)
   local mul = 1
   for _, j in ipairs(Battle.units) do
@@ -573,6 +679,7 @@ local function hurtEnemy(e, dmg, src)
       e.weakAtk = weak.atk
       e.weakSpd = weak.spd
       addFx("skill", e.x, e.y - 46, {0.75, 0.45, 1, 1}, "削弱")
+      paintPart(src, e, e, { sheet = "status/slowed", scale = 1, anchor = "feet", life = 0.8 }, "imprint")
     end
   end
   if e.hp <= 0 then
@@ -611,6 +718,11 @@ local function hurtUnit(u, dmg, src)
     local raw = dmg
     dmg = dmg * (u.guardBlock or 0.35)
     addFx("skill", u.x, u.y - 52, {0.55, 0.8, 1, 1}, "格挡")
+    local guardSheet = "impacts/block-guard"
+    if u.classId == "thorn" or u.classId == "briar" then guardSheet = "impacts/parry" end
+    if u.classId then
+      paintPart(u, u, src, { sheet = guardSheet, scale = 1, anchor = "body", life = 0.5 }, "imprint")
+    end
     if src and src.alive and (u.guardReflect or 0) > 0 and not src.reflecting then
       src.reflecting = true
       hurtEnemy(src, raw * u.guardReflect, nil)
@@ -806,6 +918,18 @@ local function spawnProjectile(unit, target, dmg, extra)
     elseif proj.style == "cinder" then spec = Pvfx.mage.cinder end
     proj.sheet = spec.flight
     proj.vfxScale = spec.scale or 1
+  elseif unit.symbol == "bow" then
+    local spec = Pvfx.basics.bow
+    if proj.style == "holylance" then spec = Pvfx.shots.lance end
+    proj.sheet = spec.flight
+    proj.impactSheet = spec.impact
+    proj.vfxScale = spec.scale or 1
+    if extra and extra.oy then proj.y = proj.y + extra.oy end
+  elseif unit.symbol == "joker" then
+    local spec = Pvfx.basics.joker
+    proj.sheet = spec.flight
+    proj.impactSheet = spec.impact
+    proj.vfxScale = spec.scale or 1
   end
   Battle.projectiles[#Battle.projectiles + 1] = proj
 end
@@ -831,6 +955,7 @@ local function deliverStrike(unit)
       end
       hurtEnemy(target, dmg, unit)
       extraMeleeHits(unit, target, dmg)
+      paintBasic(unit, target)
     end
     if (unit.aoe or 0) > 0 or ((unit.slamEvery or 0) > 0 and (unit.hits or 0) % unit.slamEvery == 0) then
       local radius = unit.aoe or 0
@@ -885,6 +1010,11 @@ local function deliverStrike(unit)
   if notes then
     if notes.consumed then
       addFx("skill", unit.x, unit.y - 58, {1, 0.86, 0.35, 1}, notes.consumed)
+      if notes.consumed == "固壁" and target then
+        paintPart(unit, target, target, { sheet = "impacts/block-guard", scale = 1, anchor = "target" }, "imprint")
+      elseif notes.consumed == "追猎" and target then
+        paintPart(unit, target, target, { sheet = "impacts/crit-hit", scale = 1, anchor = "target" }, "imprint")
+      end
     end
     if notes.riposte then
       addFx("skill", unit.x, unit.y - 74, {1, 0.55, 0.32, 1}, "还击")
@@ -914,6 +1044,10 @@ local function deliverStrike(unit)
         spawnProjectile(unit, target, dmg * ratio)
       end
       addFx("skill", unit.x, unit.y - 40, {1, 0.62, 0.25, 1}, "贯刺")
+      local mark = e or target
+      if mark then
+        paintPart(unit, mark, mark, { sheet = "impacts/punch-hit", scale = 1, anchor = "target" }, "imprint")
+      end
     end
     if notes.bow then
       local e = otherEnemy() or (target and target.alive and target or nil)
@@ -922,6 +1056,7 @@ local function deliverStrike(unit)
         if unit.melee then hurtEnemy(e, dmg * ratio, unit) else spawnProjectile(unit, e, dmg * ratio) end
       end
       addFx("skill", unit.x, unit.y - 40, {0.55, 0.95, 0.45, 1}, "连珠")
+      paintPart(unit, unit, target, { sheet = "status/haste", scale = 1, anchor = "feet", life = 0.55 }, "imprint")
     end
     if (notes.cleave or 0) > 0 then
       local e = otherEnemy()
@@ -988,6 +1123,7 @@ local function fireOrStrike(unit, target)
   if notes.hasteMax then
     unit.hasteStacks = math.min(notes.hasteMax, (unit.hasteStacks or 0) + 1)
     unit.sinceHit = 0
+    paintPart(unit, unit, target, { sheet = "status/haste", scale = 1, anchor = "feet", life = 0.5 }, "imprint")
   end
   unit.basicCount = (unit.basicCount or 0) + 1
   unit.pending = { target = target, dmg = dmg, charged = charged, notes = notes }
@@ -1068,7 +1204,9 @@ local function castActive(unit)
     unit.guardT = a.dur or 2.2
     unit.guardBlock = a.block or 0.3
     unit.guardReflect = a.reflect or 0
-    addFx("ring", unit.x, unit.y, {0.45, 0.75, 1, 1}, nil, { r = 10, grow = 28 })
+    if not paintClassSkill(unit, target) then
+      addFx("ring", unit.x, unit.y, {0.45, 0.75, 1, 1}, nil, { r = 10, grow = 28 })
+    end
     if (a.slam or 0) > 0 then
       for _, e in ipairs(enemiesIn(unit.x, unit.y, a.slam)) do
         hurtEnemy(e, unit.atk * 0.6, unit)
@@ -1091,7 +1229,9 @@ local function castActive(unit)
     local length = a.length or 150
     local width = a.width or 36
     local dir = 1
-    addFx("wave", unit.x, unit.y - 10, color, nil, { len = length, dir = dir, width = width })
+    if not paintClassSkill(unit, target) then
+      addFx("wave", unit.x, unit.y - 10, color, nil, { len = length, dir = dir, width = width })
+    end
     for _, e in ipairs(Battle.enemies) do
       if e.alive and e.x >= unit.x - 12 and e.x <= unit.x + length and math.abs(e.y - unit.y) <= width then
         local dmg = unit.atk * power
@@ -1108,7 +1248,9 @@ local function castActive(unit)
 
   if kind == "slam" then
     local radius = a.radius or 80
-    addFx("ring", unit.x, unit.y, {0.85, 0.55, 0.2, 1}, nil, { r = 12, grow = radius * 0.7 })
+    if not paintClassSkill(unit, target) then
+      addFx("ring", unit.x, unit.y, {0.85, 0.55, 0.2, 1}, nil, { r = 12, grow = radius * 0.7 })
+    end
     for _, e in ipairs(enemiesIn(unit.x, unit.y, radius)) do
       hurtEnemy(e, unit.atk * power, unit)
       e.kbX = (e.kbX or 0) + 10
@@ -1138,6 +1280,7 @@ local function castActive(unit)
       unit.guardBlock = a.block or 0.5
       unit.guardReflect = unit.reflect or 0
     end
+    paintClassSkill(unit, target)
     return true
   end
 
@@ -1154,6 +1297,7 @@ local function castActive(unit)
         hurtEnemy(target, unit.atk * power, unit)
       end
     end
+    paintClassSkill(unit, target)
     return true
   end
 
@@ -1167,6 +1311,10 @@ local function castActive(unit)
       local extra = nil
       if mageShot then
         extra = { style = "cinder", delay = shots * 0.28 }
+      elseif unit.symbol == "bow" then
+        local sk = Pvfx.skills[unit.classId]
+        extra = { oy = (shots - (count - 1) * 0.5) * 8 }
+        if sk and sk.flight == "lance" then extra.style = "holylance" end
       end
       spawnProjectile(unit, e, unit.atk * power * (ratio or 1), extra)
       shots = shots + 1
@@ -1191,6 +1339,7 @@ local function castActive(unit)
         break
       end
     end
+    if unit.symbol ~= "mage" then paintClassSkill(unit, target) end
     return shots > 0
   end
 
@@ -1214,7 +1363,12 @@ local function castActive(unit)
       hurtEnemy(aim, dmg, unit)
     else
       local extra = { slowMul = a.slowMul, slowTime = a.slowTime }
-      if unit.symbol == "mage" then extra.style = "frostlance" end
+      if unit.symbol == "mage" then
+        extra.style = "frostlance"
+      elseif unit.symbol == "bow" then
+        local sk = Pvfx.skills[unit.classId]
+        if sk and sk.flight == "lance" then extra.style = "holylance" end
+      end
       spawnProjectile(unit, aim, dmg, extra)
     end
     return true
@@ -1230,7 +1384,9 @@ local function castActive(unit)
       elseif unit.classId == "core" then spec = Pvfx.mage.core end
       spellFx(x, y, spec)
     else
-      addFx("ring", x, y, color, nil, { r = 8, grow = radius * 0.65 })
+      if not paintClassSkill(unit, target) then
+        addFx("ring", x, y, color, nil, { r = 8, grow = radius * 0.65 })
+      end
     end
     for _, e in ipairs(enemiesIn(x, y, radius)) do
       hurtEnemy(e, unit.atk * power, unit)
@@ -1245,7 +1401,9 @@ local function castActive(unit)
   if kind == "banner" then
     local radius = a.radius or 150
     local dur = a.dur or 4
-    addFx("ring", unit.x, unit.y, {1, 0.8, 0.25, 1}, nil, { r = 16, grow = radius * 0.45 })
+    if not paintClassSkill(unit, target) then
+      addFx("ring", unit.x, unit.y, {1, 0.8, 0.25, 1}, nil, { r = 16, grow = radius * 0.45 })
+    end
     for _, ally in ipairs(Battle.units) do
       if ally.alive and U.dist(ally.x, ally.y, unit.x, unit.y) <= radius then
         ally.bannerT = math.max(ally.bannerT or 0, dur)
@@ -1271,7 +1429,9 @@ local function castActive(unit)
     local heal = unit.atk * (a.power or 2)
     ally.hp = math.min(ally.maxHp, (ally.hp or 0) + heal)
     addFx("dmg", ally.x, ally.y - 36, {0.45, 1, 0.55, 1}, "+" .. tostring(math.floor(heal + 0.5)))
-    addFx("ring", ally.x, ally.y, {0.4, 1, 0.55, 1}, nil, { r = 8, grow = 22 })
+    if not paintClassSkill(unit, target, ally) then
+      addFx("ring", ally.x, ally.y, {0.4, 1, 0.55, 1}, nil, { r = 8, grow = 22 })
+    end
     return true
   end
 
@@ -1680,6 +1840,14 @@ function Battle.update(dt)
           spellFx(t.x, t.y - 10, Pvfx.mage.cinder, Pvfx.mage.cinder.impact)
         elseif p.style == "orb" then
           spellFx(t.x, t.y - 10, Pvfx.mage.basic, Pvfx.mage.basic.impact)
+        elseif p.impactSheet then
+          addFx("spell", t.x, t.y - 8, nil, nil, {
+            spell = p.impactSheet,
+            sheet = p.impactSheet,
+            scale = p.vfxScale or 1,
+            life = Pvfx.duration(p.impactSheet),
+            tag = "impact",
+          })
         end
         if p.aoe and p.aoe > 0 then
           for _, e in ipairs(Battle.enemies) do

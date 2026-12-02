@@ -69,4 +69,13 @@ function Pvfx.span(spec)
   return life
 end
 
+local Kit = require "src.pvfx_kit"
+for id, clip in pairs(Kit.clips) do
+  Pvfx.clips[id] = clip
+end
+Pvfx.basics = Kit.basics
+Pvfx.skills = Kit.skills
+Pvfx.shots = Kit.shots
+Pvfx.basicOf = Kit.basicOf
+
 return Pvfx

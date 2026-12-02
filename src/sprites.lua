@@ -581,9 +581,11 @@ end
 
 function Sprites.drawSpell(fx, tt)
   if not fx or not fx.sheet then return end
-  local age = fx.age or 0
+  local age = (fx.age or 0) - (fx.delay or 0)
+  if age < 0 then return end
   local scale = fx.scale or 1
-  Sprites.drawVfx(fx.sheet, fx.x, fx.y, age, scale, 0)
+  local rot = fx.rot or 0
+  Sprites.drawVfx(fx.sheet, fx.x, fx.y, age, scale, rot)
   if fx.layers then
     for _, layer in ipairs(fx.layers) do
       local id = layer
@@ -592,7 +594,7 @@ function Sprites.drawSpell(fx, tt)
         id = layer.id
         layerScale = layer.scale or scale
       end
-      Sprites.drawVfx(id, fx.x, fx.y, age, layerScale, 0)
+      Sprites.drawVfx(id, fx.x, fx.y, age, layerScale, rot)
     end
   end
 end
