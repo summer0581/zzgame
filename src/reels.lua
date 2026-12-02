@@ -291,26 +291,55 @@ local function arrowPlate(x, y, w, h, edge)
   px(x + w - 3, y, 3, h)
 end
 
+-- Glyph rects are local, y growing downward. The down tip is the lowest
+-- narrow rect; the up tip is the highest narrow rect.
+Reels.arrowGlyph = {
+  down = {
+    {16, 0, 12, 6},
+    {4, 6, 36, 4},
+    {8, 10, 28, 4},
+    {12, 14, 20, 4},
+    {16, 18, 12, 3},
+    {20, 21, 4, 4},
+  },
+  up = {
+    {20, 0, 4, 4},
+    {16, 4, 12, 3},
+    {12, 7, 20, 3},
+    {8, 10, 28, 3},
+    {4, 13, 36, 4},
+    {16, 17, 12, 5},
+  },
+}
+
+local function glyphSize(rects)
+  local gw, gh = 0, 0
+  for _, r in ipairs(rects) do
+    gw = math.max(gw, r[1] + r[3])
+    gh = math.max(gh, r[2] + r[4])
+  end
+  return gw, gh
+end
+
+local function drawGlyph(rects, x, y, w, h)
+  local gw, gh = glyphSize(rects)
+  local ox = x + math.floor((w - gw) * 0.5)
+  local oy = y + math.floor((h - gh) * 0.5)
+  for _, r in ipairs(rects) do
+    px(ox + r[1], oy + r[2], r[3], r[4])
+  end
+end
+
 local function arrowDown(x, y, w, h, hot)
   arrowPlate(x, y, w, h, hot and {1, 1, 0.55} or {1, 0.96, 0.75})
   love.graphics.setColor(1, 0.98, 0.86, 1)
-  local ox = x + math.floor((w - 36) * 0.5)
-  local oy = y + math.floor((h - 24) * 0.5)
-  px(ox + 14, oy, 8, 6)
-  px(ox + 8, oy + 6, 20, 5)
-  px(ox + 2, oy + 11, 32, 5)
-  px(ox + 12, oy + 16, 12, 6)
+  drawGlyph(Reels.arrowGlyph.down, x, y, w, h)
 end
 
 local function arrowUp(x, y, w, h, hot)
   arrowPlate(x, y, w, h, hot and {0.75, 0.95, 1} or {0.9, 0.97, 1})
   love.graphics.setColor(0.75, 0.96, 1, 1)
-  local ox = x + math.floor((w - 36) * 0.5)
-  local oy = y + math.floor((h - 22) * 0.5)
-  px(ox + 12, oy, 12, 5)
-  px(ox + 2, oy + 5, 32, 5)
-  px(ox + 8, oy + 10, 20, 5)
-  px(ox + 14, oy + 15, 8, 6)
+  drawGlyph(Reels.arrowGlyph.up, x, y, w, h)
 end
 
 function Reels.drawNudgeChrome()
