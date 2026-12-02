@@ -178,18 +178,27 @@ function love.keypressed(key)
     if id then Game.pickCore(id) end
     return
   end
+  if PlayKeys.press(key) then return end
+end
+
+-- Game keys. Upward nudge is A / S / D, and only when 双向拨轮 is owned,
+-- so E / F / W / N / Return / Space keep their old jobs.
+PlayKeys = PlayKeys or {}
+
+function PlayKeys.press(key)
   if key == "space" then
     trySpin()
+    return "spin"
   end
   local nudgeCol = tonumber(key)
   if nudgeCol and nudgeCol >= 1 and nudgeCol <= 3 and Game.mode == "recruit" then
     Game.nudge(nudgeCol, 1)
-    return
+    return "nudge-down"
   end
-  local upCol = ({ q = 1, w = 2, e = 3 })[key]
-  if upCol and Game.mode == "recruit" then
+  local upCol = ({ a = 1, s = 2, d = 3 })[key]
+  if upCol and Game.mode == "recruit" and Game.cores and Game.cores.bothway then
     Game.nudge(upCol, -1)
-    return
+    return "nudge-up"
   end
   if key == "return" or key == "f" or key == "e" then
     if Game.mode == "victory" then
@@ -199,15 +208,19 @@ function love.keypressed(key)
     else
       Game.startFight()
     end
+    return "fight"
   end
   if (key == "n" or key == "w") and not Demo.enabled then
     Game.nextWave()
+    return "wave"
   end
   if key == "r" and not Demo.enabled then
     if Game.mode == "defeat" then
       Game.restartRun()
+      return "restart"
     end
   end
+  return nil
 end
 
 function love.mousepressed(x, y, button)

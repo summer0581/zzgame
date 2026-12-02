@@ -65,7 +65,7 @@ Game.CORE_DEFS = {
   },
   bothway = {
     id = "bothway", short = "双向", name = "双向拨轮",
-    desc = "微调可以向上，也可以向下。",
+    desc = "微调可以向上，也可以向下。按 A、S、D 向上拨第 1、2、3 列。没有这个核心时，这三个键不做微调。",
   },
   misskeep = {
     id = "misskeep", short = "留拨", name = "落空留拨",

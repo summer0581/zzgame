@@ -2700,6 +2700,64 @@ local function runSelftest()
     else
       ok("金橙机台、新核心图标和战斗道路都在")
     end
+
+    Game.reset()
+    Game.gold = 8000
+    Game.mode = "recruit"
+    Game.phase = "idle"
+    local fighter = Game.recruit("shield", 1)[1]
+    local placed = Battle.placeAt(fighter, T.deploy.x + 60, T.deploy.y + 50)
+    Game.nudges = 1
+    Game.cores.bothway = nil
+    if not placed or not Game.canFight() then
+      fail("迎战按键测试没能放上一名士兵")
+    elseif not PlayKeys or not PlayKeys.press then
+      fail("缺少 PlayKeys.press，无法检查按键")
+    else
+      PlayKeys.press("e")
+      if Game.mode ~= "battle" then
+        fail("招募阶段按 E 应该迎战，实际模式 " .. tostring(Game.mode))
+      else
+        ok("招募阶段按 E 会迎战，不会被微调吃掉")
+      end
+    end
+
+    Game.reset()
+    Game.gold = 8000
+    Game.mode = "recruit"
+    Game.phase = "idle"
+    Game.nudges = 1
+    Game.grid = {
+      {"bow", "shield", "spear"},
+      {"mage", "spear", "bow"},
+      {"spear", "bow", "mage"},
+    }
+    Game.cellRarity = {
+      {"common", "common", "common"},
+      {"common", "common", "common"},
+      {"common", "common", "common"},
+    }
+    Game.awardedLines = {}
+    local top = Game.grid[1][1]
+    PlayKeys.press("a")
+    PlayKeys.press("e")
+    if Game.grid[1][1] ~= top or (Game.nudges or 0) ~= 1 then
+      fail("没有双向拨轮时，A 不该微调，E 也不该被当成向上拨")
+    elseif Game.mode ~= "recruit" then
+      fail("场上没有士兵时，E 不该把盘面拨走。模式 " .. tostring(Game.mode))
+    else
+      ok("没有双向拨轮时 A 和 E 都不会拨动转盘")
+    end
+    Game.mode = "recruit"
+    Game.phase = "idle"
+    Game.cores.bothway = true
+    Game.nudges = 1
+    local nudged = PlayKeys.press("a")
+    if nudged ~= "nudge-up" or (Game.nudges or 0) ~= 0 or Game.grid[1][1] == top then
+      fail("有双向拨轮时 A 应该向上微调第 1 列")
+    else
+      ok("A/S/D 只在拥有双向拨轮时向上微调")
+    end
   end
 
   if #Demo.failures == 0 then
