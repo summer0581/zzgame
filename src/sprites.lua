@@ -120,6 +120,15 @@ local function addPromotionSprites()
     if lm then
       lm.attack = c.attack or lm.attack or "sword"
       DEFS[c.id] = lm
+    elseif c.id == "aid" then
+      -- cls_aid.png is a 56x48 sheet whose idle frame is a giant yellow hook.
+      -- Use the recognizable Puny jester so the caster stays readable.
+      DEFS[c.id] = {
+        file = "assets/characters/jester.png",
+        attack = "throw",
+        facing = "E",
+        footY = 23,
+      }
     else
       local cav = c.symbol == "cavalry"
       DEFS[c.id] = {

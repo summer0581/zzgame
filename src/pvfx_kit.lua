@@ -152,7 +152,10 @@ Kit.skills = {
 
   fate = { parts = { { sheet = "status/blessed", scale = 1, anchor = "feet", who = "allies", life = "dur" } } },
   weaver = { parts = { { sheet = "status/power-up-aura", scale = 2, anchor = "feet", who = "allies", life = "dur" } } },
-  aid = { parts = { { sheet = "holy/holy-heal", scale = 1, anchor = "feet", who = "mend" } } },
+  aid = { parts = {
+    { sheet = "ui/heal-plus", scale = 1, anchor = "head", who = "mend" },
+    { sheet = "holy/regen-aura", scale = 1, anchor = "feet", who = "mend", life = 0.9 },
+  } },
   trick = { parts = { { sheet = "shadow/shadow-burst", scale = 1, anchor = "body", who = "target" } } },
   boom = { parts = { { sheet = "explosions/firework-burst", scale = 2, anchor = "body", who = "target" } } },
   hex = { parts = {

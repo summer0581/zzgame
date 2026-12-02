@@ -121,6 +121,10 @@ function Demo.detect(argv)
       Demo.shotsV150 = true
       return true
     end
+    if a == "--shots-v151" then
+      Demo.shotsV151 = true
+      return true
+    end
   end
   return false
 end
@@ -293,6 +297,10 @@ function Demo.start()
     Demo.state = "v150_over"
     Demo.t = 0
     print("[demo] capturing v0.15.0 over-cap deploy shots")
+  elseif Demo.shotsV151 then
+    Demo.state = "v151_aid"
+    Demo.t = 0
+    print("[demo] capturing v0.15.1 aid heal shot")
   elseif Demo.shotsV071 or Demo.shotsV072 then
     Demo.state = "v071_compare"
     Demo.t = 0
@@ -1231,10 +1239,10 @@ local function runSelftest()
     end
   end
 
-  if Version.string ~= "0.15.0" then
-    fail("version should be 0.15.0, got " .. tostring(Version.string))
+  if Version.string ~= "0.15.1" then
+    fail("version should be 0.15.1, got " .. tostring(Version.string))
   else
-    ok("version string is 0.15.0")
+    ok("version string is 0.15.1")
   end
 
   do
@@ -2304,8 +2312,13 @@ local function runSelftest()
       fail("裂地震应该是砸地，不是冲击波")
       allDistinct = false
     end
-    if not sigHas("aid", "holy/holy-heal") or sigHas("aid", "explosions/firework-burst") or sigHas("aid", "shadow/shadow-burst") then
-      fail("援军术应该是治疗光，不是爆炸")
+    if not sigHas("aid", "ui/heal-plus") or sigHas("aid", "explosions/firework-burst") or sigHas("aid", "shadow/shadow-burst") or sigHas("aid", "holy/holy-heal") then
+      fail("援军术应该是治疗加号，不是爆炸，也不是盖住人的高柱")
+      allDistinct = false
+    end
+    local aidDef = Sprites.defs and Sprites.defs.aid
+    if not aidDef or (aidDef.fw or 32) ~= 32 or not tostring(aidDef.file):find("jester.png", 1, true) then
+      fail("援军愚者应使用能认出的小丑造型")
       allDistinct = false
     end
     if not sigHas("bannercav", "status/power-up-aura") or not sigHas("bannercav", "impacts/ground-slam") then
@@ -3736,8 +3749,50 @@ local function updateV150(dt)
   end
 end
 
+local function updateV151(dt)
+  Demo.t = Demo.t + dt
+  local s = Demo.state
+  if s == "v151_aid" and Demo.t >= 0.05 then
+    local u = poseClassShot("joker", "aid", 2)
+    local ally = Game.recruit("shield", 1, { level = 1 })[1]
+    Game.removeFromBench(ally)
+    ally.x = u.x + 110
+    ally.y = u.y
+    ally.homeX, ally.homeY = ally.x, ally.y
+    ally.alive = true
+    ally.removed = false
+    ally.hp = 18
+    ally.maxHp = 220
+    Battle.units = { u, ally }
+    u.skillCd = 0
+    Battle.castActive(u)
+    for _, f in ipairs(Battle.fx) do
+      if f.kind == "spell" and f.life then
+        local span = math.max(0.05, f.life - (f.delay or 0))
+        f.age = (f.delay or 0) + span * 0.45
+      end
+    end
+    Battle.running = false
+    Game.message = "援军术"
+    Demo.state = "v151_aid_shot"
+    Demo.t = 0
+  elseif s == "v151_aid_shot" and Demo.t >= 0.35 then
+    Demo.request("v151-aid.png")
+    Demo.state = "v151_done"
+    Demo.t = 0
+  elseif s == "v151_done" and Demo.t >= 0.3 and not Demo.pending then
+    Demo.done = true
+    print("[demo] v0.15.1 aid shot done")
+    love.event.quit()
+  end
+end
+
 function Demo.update(dt)
   if not Demo.enabled or Demo.done then return end
+  if Demo.shotsV151 then
+    updateV151(dt)
+    return
+  end
   if Demo.shotsV150 then
     updateV150(dt)
     return
