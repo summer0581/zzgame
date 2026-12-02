@@ -50,7 +50,7 @@ function T.compute()
   T.gridX = T.left.x + (T.left.w - gridW) * 0.5
   T.gridY = 112
 
-  local btnY = T.gridY + T.gridH + 38
+  local btnY = T.gridY + T.gridH + 56
   T.spinBtn  = {x = T.left.x + 14,  y = btnY, w = 196, h = 64}
   T.fightBtn = {x = T.left.x + 218, y = btnY, w = 192, h = 64}
   -- 下一波 / 重新开始 sit in the same slot as 迎战 during those modes,

@@ -8,6 +8,7 @@ local Units = require "src.units"
 local Stage = require "src.stage"
 local Imprints = require "src.imprints"
 local Pvfx = require "src.pvfx"
+local Rarity = require "src.rarity"
 
 local Battle = {}
 
@@ -2113,6 +2114,20 @@ function Battle.drawField()
             time = Battle.time,
             alpha = 1,
           })
+          local rid = uu.rarity or "common"
+          if rid ~= "common" then
+            local c = Rarity.color[rid] or Rarity.color.fine
+            local top = select(1, Sprites.spriteTop(uu, uu.x, uu.y))
+            love.graphics.setColor(c[1], c[2], c[3], 0.95)
+            love.graphics.setLineWidth(rid == "legend" and 3 or 2)
+            love.graphics.rectangle("line", math.floor(uu.x - 16), math.floor(top), 32, math.max(12, math.floor(uu.y - top)))
+            love.graphics.setLineWidth(1)
+          end
+          if rid == "legend" and uu.alive then
+            local pulse = 0.35 + 0.25 * math.sin((Battle.time or 0) * 4)
+            love.graphics.setColor(1, 0.84, 0.28, pulse)
+            love.graphics.ellipse("line", uu.x, uu.y + 2, 16, 6)
+          end
         end,
         bar = (uu.alive or not Battle.running) and function()
           local top = select(1, Sprites.spriteTop(uu, uu.x, uu.y))

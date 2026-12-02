@@ -181,6 +181,16 @@ function love.keypressed(key)
   if key == "space" then
     trySpin()
   end
+  local nudgeCol = tonumber(key)
+  if nudgeCol and nudgeCol >= 1 and nudgeCol <= 3 and Game.mode == "recruit" then
+    Game.nudge(nudgeCol, 1)
+    return
+  end
+  local upCol = ({ q = 1, w = 2, e = 3 })[key]
+  if upCol and Game.mode == "recruit" then
+    Game.nudge(upCol, -1)
+    return
+  end
   if key == "return" or key == "f" or key == "e" then
     if Game.mode == "victory" then
       Game.nextWave()

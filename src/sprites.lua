@@ -233,6 +233,9 @@ function Sprites.load()
   for _, id in ipairs({
     "goldtooth", "clock", "wildeye", "purse", "extras",
     "magnet", "stipend", "charm", "goldbag",
+    "redial", "bothway", "misskeep", "twostep", "bank", "twincol",
+    "dryfill", "preview", "lockcol", "lastline",
+    "finedrum", "purple", "legendtrack", "bump",
   }) do
     local path = "assets/ui/cores/" .. id .. ".png"
     if love.filesystem.getInfo(path) then

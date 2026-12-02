@@ -133,6 +133,10 @@ function Demo.detect(argv)
       Demo.shotsV170 = true
       return true
     end
+    if a == "--shots-v180" then
+      Demo.shotsV180 = true
+      return true
+    end
   end
   return false
 end
@@ -317,6 +321,10 @@ function Demo.start()
     Demo.state = "v170_prep"
     Demo.t = 0
     print("[demo] capturing v0.17.0 forest background shots")
+  elseif Demo.shotsV180 then
+    Demo.state = "v180_idle"
+    Demo.t = 0
+    print("[demo] capturing v0.18.0 cabinet, nudge and rarity shots")
   elseif Demo.shotsV071 or Demo.shotsV072 then
     Demo.state = "v071_compare"
     Demo.t = 0
@@ -1257,10 +1265,10 @@ local function runSelftest()
     end
   end
 
-  if Version.string ~= "0.17.0" then
-    fail("version should be 0.17.0, got " .. tostring(Version.string))
+  if Version.string ~= "0.18.0" then
+    fail("version should be 0.18.0, got " .. tostring(Version.string))
   else
-    ok("version string is 0.17.0")
+    ok("version string is 0.18.0")
   end
 
   do
@@ -2390,6 +2398,308 @@ local function runSelftest()
     end
     Battle.running = false
     Battle.resetRun()
+  end
+
+  do
+    local Rarity = require "src.rarity"
+    local function commons()
+      return {
+        {"common", "common", "common"},
+        {"common", "common", "common"},
+        {"common", "common", "common"},
+      }
+    end
+    Game.reset()
+    Game.gold = 8000
+    Game.mode = "recruit"
+    Game.phase = "idle"
+    Game.grid = {
+      {"spear", "shield", "bow"},
+      {"spear", "mage", "mage"},
+      {"spear", "bow", "bow"},
+    }
+    Game.cellRarity = commons()
+    Game.awardedLines = {}
+    local before = Battle.fieldCount()
+    Game.payWins(Game.evaluate(), "spin")
+    if Battle.fieldCount() ~= before + 1 then
+      fail("一条已中的竖线应该只上场 1 人，实际 " .. tostring(Battle.fieldCount() - before))
+    elseif not Game.awardedLines[4] then
+      fail("左竖线应该记成已经发过奖")
+    else
+      Game.phase = "idle"
+      Game.nudges = 1
+      local held = Battle.fieldCount()
+      local up = Game.nudge(3, -1)
+      if up then
+        fail("没有双向拨轮时，向上微调不该成功")
+      end
+      Game.nudge(3, 1)
+      if Battle.fieldCount() ~= held then
+        fail("已经发过的线，微调后不该再发一次，人数 " .. tostring(Battle.fieldCount()))
+      elseif Game.nudges ~= 0 then
+        fail("默认一次微调应该被用掉")
+      else
+        ok("默认向下微调一格，已发的线不会再发")
+      end
+    end
+
+    Game.reset()
+    Game.mode = "recruit"
+    Game.phase = "idle"
+    Game.grid = {
+      {"shield", "shield", "spear"},
+      {"spear", "spear", "bow"},
+      {"bow", "mage", "mage"},
+    }
+    Game.cellRarity = commons()
+    Game.awardedLines = {}
+    Game.nudges = 1
+    if not Game.previewNudge(3, 1) then
+      fail("这一格向下应该能预览出新线")
+    end
+    Game.nudge(3, 1)
+    local mid = Game.grid[2][1] == "spear" and Game.grid[2][2] == "spear" and Game.grid[2][3] == "spear"
+    if not mid or Battle.fieldCount() < 1 then
+      fail("向下拨一格应该连成中横并上场")
+    else
+      ok("向下拨一格会重算连线并上场")
+    end
+
+    Game.reset()
+    for i = 1, 8 do
+      local u = Game.recruit("shield", 1)[1]
+      Battle.placeAt(u, T.deploy.x + 20 + (i % 4) * 40, T.deploy.y + 40 + math.floor((i - 1) / 4) * 30, { overCap = true })
+    end
+    if Battle.fieldCount() < 8 or Game.canSpin() then
+      fail("满 8 人时新转动仍应被挡住")
+    else
+      Game.mode = "recruit"
+      Game.phase = "idle"
+      Game.grid = {
+        {"shield", "shield", "spear"},
+        {"spear", "spear", "bow"},
+        {"bow", "mage", "mage"},
+      }
+      Game.cellRarity = commons()
+      Game.awardedLines = {}
+      Game.nudges = 1
+      local had = Battle.fieldCount()
+      Game.nudge(3, 1)
+      if Battle.fieldCount() <= had then
+        fail("微调中奖在满员后仍应上场，人数 " .. tostring(Battle.fieldCount()))
+      elseif Game.canSpin() then
+        fail("超过 8 人后仍然不能开始新转动")
+      else
+        ok("微调中奖可以超过 8 人，新转动仍然被挡住")
+      end
+    end
+
+    Game.reset()
+    Game.gold = 9000
+    Game.cores.redial = true
+    Game.beginSpin({ forcedGrid = Game.forcedWinGrid() })
+    Game.resolveSpin()
+    if Game.nudges ~= 2 then
+      fail("复拨轮应该是 2 次微调，实际 " .. tostring(Game.nudges))
+    else
+      ok("复拨轮多给一次微调")
+    end
+
+    Game.reset()
+    Game.gold = 9000
+    Game.cores.bothway = true
+    Game.phase = "idle"
+    Game.mode = "recruit"
+    Game.nudges = 1
+    Game.grid = {
+      {"bow", "shield", "spear"},
+      {"mage", "spear", "bow"},
+      {"spear", "bow", "mage"},
+    }
+    Game.cellRarity = commons()
+    Game.awardedLines = {}
+    local beforeUp = Game.grid[1][1]
+    if not Game.nudge(1, -1) then
+      fail("双向拨轮应该允许向上")
+    elseif Game.grid[1][1] == beforeUp then
+      fail("向上微调应该拨动那一列")
+    else
+      ok("双向拨轮可以向上微调")
+    end
+
+    Game.reset()
+    Game.gold = 9000
+    Game.cores.bank = true
+    Game.nudges = 5
+    Game.nudgeBank = 0
+    if not Game.beginSpin({ forcedGrid = {
+      {"shield", "spear", "bow"},
+      {"mage", "cavalry", "duelist"},
+      {"bow", "spear", "shield"},
+    } }) then
+      fail("积存测试没能开始转动")
+    else
+      if Game.nudgeBank ~= 3 then
+        fail("余拨积存上限应是 3，实际 " .. tostring(Game.nudgeBank))
+      end
+      Game.resolveSpin()
+      if Game.nudges ~= 4 then
+        fail("积存 3 次加上本次 1 次应是 4，实际 " .. tostring(Game.nudges))
+      else
+        ok("余拨积存最多留下 3 次")
+      end
+    end
+
+    Game.reset()
+    Game.gold = 9000
+    Game.grid = {
+      {"joker", "shield", "bow"},
+      {"joker", "spear", "mage"},
+      {"joker", "bow", "cavalry"},
+    }
+    Game.cellRarity = commons()
+    Game.lockedCol = 1
+    Game.cores.lockcol = true
+    Game.beginSpin()
+    Game.resolveSpin()
+    if Game.grid[1][1] ~= "joker" or Game.grid[2][1] ~= "joker" or Game.grid[3][1] ~= "joker" then
+      fail("锁定的一列在后续转动里应该保持不变")
+    else
+      ok("锁定一轴会保持这一列")
+    end
+    Game.wave = 1
+    Game.mode = "victory"
+    Game.nextWave()
+    if Game.lockedCol ~= nil then
+      fail("进入下一波应该解开锁定")
+    else
+      ok("下一波会解开锁定")
+    end
+
+    Game.reset()
+    Game.gold = 9000
+    Game.spinIndex = Game.maxSpins
+    Game.freeSpins = 0
+    Game.cores.lastline = true
+    Game.phase = "idle"
+    Game.grid = {
+      {"shield", "spear", "bow"},
+      {"mage", "cavalry", "duelist"},
+      {"bow", "spear", "shield"},
+    }
+    Game.cellRarity = commons()
+    if #Game.evaluate() ~= 0 then
+      fail("终拨测试的盘面不应该已经有线")
+    end
+    Game.grantNudges(true)
+    if not Game.forceWinNudge or Game.nudges < 1 then
+      fail("最后一转没有中奖时应该进入终拨")
+    else
+      local had = Battle.fieldCount()
+      Game.nudge(2, 1)
+      if Battle.fieldCount() <= had or #Game.evaluate() < 1 then
+        fail("终拨成线应该真的改出一条线并上场")
+      else
+        ok("终拨成线会改出一条真正的连线")
+      end
+    end
+
+    local baseTotal, baseW = Rarity.total({})
+    local drumTotal, drumW = Rarity.total({ finedrum = true })
+    local purpleTotal, purpleW = Rarity.total({ purple = true, finedrum = true })
+    if baseTotal ~= 100 or baseW.common ~= 72 or baseW.fine ~= 20 or baseW.rare ~= 7 or baseW.legend ~= 1 then
+      fail("基础稀有度权重应为 72/20/7/1")
+    elseif drumW.fine ~= 32 or drumW.common ~= 60 or drumTotal ~= 100 then
+      fail("精锐鼓应把精锐提到 32")
+    elseif purpleW.rare ~= 13 or purpleW.fine ~= 32 or purpleW.common ~= 54 then
+      fail("紫纹转轮应把稀有提到 13")
+    else
+      ok("稀有度权重和两个核心的加成正确")
+    end
+
+    Game.reset()
+    Game.cores.legendtrack = true
+    Game.legendDry = Rarity.pity
+    Game.cellRarity = commons()
+    local forced = Game.commitRarity("common")
+    if forced ~= "legend" or Game.legendDry ~= 0 then
+      fail("连续 24 名不是传说后，下一名应是传说")
+    else
+      local again = Game.commitRarity("common")
+      if again == "legend" or Game.legendDry ~= 1 then
+        fail("传说保底用掉之后应该重新计数，而不是连着出")
+      else
+        ok("传说轨迹在 24 人后保证下一名是传说，并且单独计数")
+      end
+    end
+
+    local plain = Units.newRecord("spear", { level = 5, rarity = "common" })
+    local legend = Units.newRecord("spear", { level = 5, rarity = "legend" })
+    local fine = Units.newRecord("bow", { level = 2, rarity = "fine" })
+    if legend.level ~= 5 or fine.level ~= 2 or legend.atk <= plain.atk or legend.maxHp <= plain.maxHp then
+      fail("传说应是 5 级并比同级普通更强")
+    else
+      ok("精锐从 2 级起，传说 5 级且属性更高")
+    end
+
+    Game.reset()
+    Game.phase = "idle"
+    local keep = Game.recruit("shield", 1, { level = 1, rarity = "common" })[1]
+    local eaten = Game.recruit("spear", 1, { level = 5, rarity = "legend" })[1]
+    Battle.placeAt(keep, T.deploy.x + 80, T.deploy.y + 40)
+    Battle.placeAt(eaten, T.deploy.x + 180, T.deploy.y + 40)
+    if not Game.openMergeOffer(eaten, keep) then
+      fail("稀有度合成测试没能打开选择")
+    else
+      Game.confirmMerge("skill")
+      if keep.rarity ~= "common" then
+        fail("合成后应保留被拖到的那名士兵的稀有度，实际 " .. tostring(keep.rarity))
+      else
+        ok("合成保留被拖到的士兵自己的稀有度")
+      end
+    end
+
+    Game.reset()
+    Game.cores.bump = true
+    Game._bumpRoll = 0
+    Game.phase = "idle"
+    Game.mode = "recruit"
+    Game.nudges = 1
+    Game.grid = {
+      {"shield", "shield", "spear"},
+      {"spear", "spear", "bow"},
+      {"bow", "mage", "mage"},
+    }
+    Game.cellRarity = commons()
+    Game.awardedLines = {}
+    Game.nudge(3, 1)
+    local raised = false
+    for r = 1, 3 do
+      for c = 1, 3 do
+        if Game.cellRarity[r][c] ~= "common" then raised = true end
+      end
+    end
+    if not raised then
+      fail("拨升一阶在命中时应该提升一格")
+    else
+      ok("拨升一阶会提升新线上的一格")
+    end
+
+    if Reels.cabinet ~= "gold-orange" then
+      fail("机台样式应该是金橙色像素柜")
+    end
+    local missingIcon = nil
+    for _, id in ipairs(Game.CORE_ORDER) do
+      if not Sprites.coreIcons[id] then missingIcon = id break end
+    end
+    if missingIcon then
+      fail("核心图标没载入：" .. missingIcon)
+    elseif T.road.h ~= math.floor(T.field.h * 0.30) then
+      fail("战斗道路高度应该仍是守塔区的三成")
+    else
+      ok("金橙机台、新核心图标和战斗道路都在")
+    end
   end
 
   if #Demo.failures == 0 then
@@ -3983,8 +4293,110 @@ local function updateV170(dt)
   end
 end
 
+local function updateV180(dt)
+  Demo.t = Demo.t + dt
+  local s = Demo.state
+  if s == "v180_idle" and Demo.t >= 0.2 then
+    Game.reset()
+    Game.gold = 8000
+    Game.phase = "idle"
+    Game.mode = "recruit"
+    Game.nudges = 0
+    Game.message = "金橙机台"
+    Demo.state = "v180_idle_shot"
+    Demo.t = 0
+  elseif s == "v180_idle_shot" and Demo.t >= 0.35 then
+    Demo.request("v180-cabinet.png")
+    Demo.state = "v180_win"
+    Demo.t = 0
+  elseif s == "v180_win" and Demo.t >= 0.05 then
+    Game.reset()
+    Game.gold = 8000
+    local rare = {
+      {"rare", "rare", "rare"},
+      {"fine", "fine", "fine"},
+      {"common", "common", "common"},
+    }
+    Game.beginSpin({ forcedGrid = Game.forcedWinGrid(), forcedRarity = rare })
+    Game.resolveSpin()
+    Game.freezeFlash = true
+    Game.prizeLife = 6
+    Game.winFx = 2.2
+    if Game.prizeText ~= "稀有" then Game.prizeText = "稀有" end
+    Game.message = "中奖"
+    Demo.state = "v180_win_shot"
+    Demo.t = 0
+  elseif s == "v180_win_shot" and Demo.t >= 0.35 then
+    Demo.request("v180-win.png")
+    Demo.state = "v180_nudge"
+    Demo.t = 0
+  elseif s == "v180_nudge" and Demo.t >= 0.05 then
+    Game.freezeFlash = false
+    Game.phase = "idle"
+    Game.mode = "recruit"
+    Game.cores.bothway = true
+    Game.cores.preview = true
+    Game.nudges = 2
+    Game.prizeText = nil
+    Game.winFx = 0
+    Game.message = "剩余微调 2 次"
+    Demo.state = "v180_nudge_shot"
+    Demo.t = 0
+  elseif s == "v180_nudge_shot" and Demo.t >= 0.35 then
+    Demo.request("v180-nudge.png")
+    Demo.state = "v180_legend"
+    Demo.t = 0
+  elseif s == "v180_legend" and Demo.t >= 0.05 then
+    prepRoad(4)
+    local u = Battle.units[1]
+    if u then
+      u.rarity = "legend"
+      u.level = 5
+      Units.applyStats(u, { fill = true })
+      Battle.select(u)
+    end
+    Game.cellRarity = {
+      {"common", "fine", "common"},
+      {"common", "legend", "rare"},
+      {"common", "common", "common"},
+    }
+    Game.grid[2][2] = "spear"
+    Reels.reset()
+    Game.phase = "idle"
+    Game.nudges = 1
+    Game.message = "传说"
+    Demo.state = "v180_legend_shot"
+    Demo.t = 0
+  elseif s == "v180_legend_shot" and Demo.t >= 0.35 then
+    Demo.request("v180-legend.png")
+    Demo.state = "v180_full"
+    Demo.t = 0
+  elseif s == "v180_full" and Demo.t >= 0.05 then
+    prepRoad(8)
+    Game.phase = "idle"
+    Game.mode = "recruit"
+    Battle.running = false
+    Battle.clearSelect()
+    Game.message = "阵地已满，请先合成"
+    Demo.state = "v180_full_shot"
+    Demo.t = 0
+  elseif s == "v180_full_shot" and Demo.t >= 0.35 then
+    Demo.request("v180-full.png")
+    Demo.state = "v180_done"
+    Demo.t = 0
+  elseif s == "v180_done" and Demo.t >= 0.3 and not Demo.pending then
+    Demo.done = true
+    print("[demo] v0.18.0 shots done")
+    love.event.quit()
+  end
+end
+
 function Demo.update(dt)
   if not Demo.enabled or Demo.done then return end
+  if Demo.shotsV180 then
+    updateV180(dt)
+    return
+  end
   if Demo.shotsV170 then
     updateV170(dt)
     return

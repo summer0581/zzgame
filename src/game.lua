@@ -5,6 +5,12 @@ local U = require "src.utils"
 local Battle = require "src.battle"
 local Units = require "src.units"
 local Stage = require "src.stage"
+local Rarity = require "src.rarity"
+
+local function syncReels()
+  local Reels = package.loaded["src.reels"]
+  if Reels and Reels.reset then Reels.reset() end
+end
 
 local Game = {}
 
@@ -53,8 +59,68 @@ Game.CORE_DEFS = {
     id = "charm", short = "幸运", name = "幸运",
     desc = "每支付一次转动，保底计数减 2。",
   },
+  redial = {
+    id = "redial", short = "复拨", name = "复拨轮",
+    desc = "每次转动停下后，额外获得 1 次微调。",
+  },
+  bothway = {
+    id = "bothway", short = "双向", name = "双向拨轮",
+    desc = "微调可以向上，也可以向下。",
+  },
+  misskeep = {
+    id = "misskeep", short = "留拨", name = "落空留拨",
+    desc = "如果这次微调没有连成新线，下次转动多 1 次微调。",
+  },
+  twostep = {
+    id = "twostep", short = "跨格", name = "跨格拨轮",
+    desc = "一次微调拨动两格。没有这个核心时只拨一格。",
+  },
+  bank = {
+    id = "bank", short = "积存", name = "余拨积存",
+    desc = "没用完的微调会留到同一局后面的转动，最多积存 3 次。",
+  },
+  twincol = {
+    id = "twincol", short = "双列", name = "双列同拨",
+    desc = "一次微调会同时拨动所选列和它右边的一列，方向相同。最右列连着最左列。",
+  },
+  dryfill = {
+    id = "dryfill", short = "补拨", name = "空转补拨",
+    desc = "如果这次转动停下时一条线都没有，立刻多 1 次微调。",
+  },
+  preview = {
+    id = "preview", short = "先见", name = "先见一格",
+    desc = "箭头上出现亮点时，按当前步数拨这一列会连成一条还没领过的新线。预览不含随机。",
+  },
+  lockcol = {
+    id = "lockcol", short = "锁轴", name = "锁定一轴",
+    desc = "点一列上方的锁，可以锁住这一列。本波之后的转动保持这一列不变。换锁或进入下一波会解开。",
+  },
+  lastline = {
+    id = "lastline", short = "终拨", name = "终拨成线",
+    desc = "本波最后一次允许的转动如果没有中奖，下一次微调一定会改出一条新线。优先找合法的一格拨动；实在没有，就把第一列改成三支矛。",
+  },
+  finedrum = {
+    id = "finedrum", short = "精锐", name = "精锐鼓",
+    desc = "精锐的权重从 20 提到 32，普通相应减少。",
+  },
+  purple = {
+    id = "purple", short = "紫纹", name = "紫纹转轮",
+    desc = "稀有的权重从 7 提到 13，普通相应减少。",
+  },
+  legendtrack = {
+    id = "legendtrack", short = "轨迹", name = "传说轨迹",
+    desc = "连续 24 名招募的士兵都不是传说后，下一名一定是传说。这和右上角的保底计数是两条分开的计数。",
+  },
+  bump = {
+    id = "bump", short = "拨升", name = "拨升一阶",
+    desc = "微调若招到士兵，有三成机会把那条新线上的一格稀有度提升一档。",
+  },
 }
-Game.CORE_ORDER = { "goldtooth", "clock", "wildeye", "purse", "extras", "magnet", "stipend", "charm" }
+Game.CORE_ORDER = {
+  "goldtooth", "clock", "wildeye", "purse", "extras", "magnet", "stipend", "charm",
+  "redial", "bothway", "misskeep", "twostep", "bank", "twincol", "dryfill",
+  "preview", "lockcol", "lastline", "finedrum", "purple", "legendtrack", "bump",
+}
 Game.GOLD_BAG = {
   id = "goldbag", short = "金币", name = "一袋金币",
   desc = "立刻获得 250 金币。这不是永久核心。",
@@ -77,6 +143,23 @@ local function defaultGrid()
   }
 end
 
+function Game.blankRarity()
+  return {
+    {"common", "common", "common"},
+    {"common", "common", "common"},
+    {"common", "common", "common"},
+  }
+end
+
+local function clone3(g)
+  g = g or Game.blankRarity()
+  return {
+    {g[1][1], g[1][2], g[1][3]},
+    {g[2][1], g[2][2], g[2][3]},
+    {g[3][1], g[3][2], g[3][3]},
+  }
+end
+
 function Game.reset()
   Game.gold = START_GOLD
   Game.wave = 1
@@ -94,6 +177,19 @@ function Game.reset()
   Game.bench = {}
   Game.nextUid = 1
   Game.grid = defaultGrid()
+  Game.cellRarity = Game.blankRarity()
+  Game.upcomingRarity = nil
+  Game.nudges = 0
+  Game.nudgeBank = 0
+  Game.nudgeCarry = 0
+  Game.awardedLines = {}
+  Game.lockedCol = nil
+  Game.legendDry = 0
+  Game.forceWinNudge = false
+  Game.winFx = 0
+  Game.prizeText = nil
+  Game.prizeTier = nil
+  Game.prizeLife = 0
   Game.phase = "idle" -- idle | spinning | celebrating
   Game.floaters = {}
   Game.shake = 0
@@ -281,6 +377,7 @@ function Game.recruit(symbolId, count, opts)
       awakenPicks = opts.awakenPicks,
       imprint = opts.imprint,
       imprintLevel = opts.imprintLevel,
+      rarity = opts.rarity,
       hp = opts.hp,
     })
     u.uid = Game.allocUid()
@@ -642,6 +739,14 @@ function Game.beginSpin(opts)
     return false
   end
 
+  if Game.cores.bank then
+    Game.nudgeBank = math.min(3, (Game.nudgeBank or 0) + (Game.nudges or 0))
+  else
+    Game.nudgeBank = 0
+  end
+  Game.nudges = 0
+  Game.forceWinNudge = false
+
   local cost = Game.currentCost()
   local usedFree = Game.freeSpins > 0
   Game.gold = Game.gold - cost
@@ -664,6 +769,17 @@ function Game.beginSpin(opts)
   else
     result = Game.rollGrid()
   end
+  if Game.lockedCol and Game.grid then
+    local c = Game.lockedCol
+    for r = 1, 3 do
+      if Game.grid[r] then result[r][c] = Game.grid[r][c] end
+    end
+  end
+  if opts.forcedRarity then
+    Game.upcomingRarity = clone3(opts.forcedRarity)
+  else
+    Game.upcomingRarity = Game.rollRarityGrid(Game.lockedCol)
+  end
   Game.upcomingGrid = result
   Game.phase = "spinning"
   Game.lastWins = {}
@@ -672,24 +788,94 @@ function Game.beginSpin(opts)
   return true, result, {usedFree = usedFree, cost = cost}
 end
 
-function Game.resolveSpin()
-  if Game.upcomingGrid then
-    Game.grid = Game.upcomingGrid
-    Game.upcomingGrid = nil
+function Game.rollRarityGrid(lockedCol)
+  local g = Game.blankRarity()
+  for r = 1, 3 do
+    for c = 1, 3 do
+      if lockedCol and c == lockedCol and Game.cellRarity and Game.cellRarity[r] then
+        g[r][c] = Game.cellRarity[r][c] or "common"
+      else
+        g[r][c] = Rarity.roll(Game.cores)
+      end
+    end
   end
+  return g
+end
 
-  if Game.pendingCore then
-    Game.pendingCore = nil
-    grantPityCore()
+function Game.shiftColumn(grid, rar, col, dir, steps)
+  steps = steps or 1
+  rar = rar or Game.blankRarity()
+  for _ = 1, steps do
+    if dir < 0 then
+      local s, rr = grid[1][col], rar[1][col]
+      grid[1][col], rar[1][col] = grid[2][col], rar[2][col]
+      grid[2][col], rar[2][col] = grid[3][col], rar[3][col]
+      grid[3][col], rar[3][col] = s, rr
+    else
+      local s, rr = grid[3][col], rar[3][col]
+      grid[3][col], rar[3][col] = grid[2][col], rar[2][col]
+      grid[2][col], rar[2][col] = grid[1][col], rar[1][col]
+      grid[1][col], rar[1][col] = s, rr
+    end
   end
+end
 
-  local wins = Game.evaluate(Game.grid)
-  Game.lastWins = wins
+function Game.bestCellRarity(cells)
+  local best = "common"
+  for _, cell in ipairs(cells or {}) do
+    local row, col = cell[2], cell[1]
+    local id = "common"
+    if Game.cellRarity and Game.cellRarity[row] then
+      id = Game.cellRarity[row][col] or "common"
+    end
+    best = Rarity.higher(best, id)
+  end
+  return best
+end
+
+function Game.commitRarity(best)
+  best = best or "common"
+  if Game.cores and Game.cores.legendtrack and (Game.legendDry or 0) >= Rarity.pity then
+    best = "legend"
+  end
+  if best == "legend" then
+    Game.legendDry = 0
+  else
+    Game.legendDry = (Game.legendDry or 0) + 1
+  end
+  return best
+end
+
+function Game.hasUnpaidLine(grid)
+  for _, w in ipairs(Game.evaluate(grid)) do
+    if not (Game.awardedLines and Game.awardedLines[w.lineIndex]) then
+      return true
+    end
+  end
+  return false
+end
+
+function Game.payWins(wins, reason)
+  Game.awardedLines = Game.awardedLines or {}
+  local freshWins = {}
+  for _, w in ipairs(wins or {}) do
+    if not Game.awardedLines[w.lineIndex] then
+      freshWins[#freshWins + 1] = w
+      Game.awardedLines[w.lineIndex] = true
+    end
+  end
+  Game.lastWins = freshWins
   local total = 0
   local deployed, skipped = 0, 0
-  for _, w in ipairs(wins) do
+  local best = "common"
+  for _, w in ipairs(freshWins) do
     total = total + w.payout
-    local fresh = Game.recruit(w.symbol, 1)
+    local rarity = Game.commitRarity(Game.bestCellRarity(w.cells))
+    best = Rarity.higher(best, rarity)
+    local fresh = Game.recruit(w.symbol, 1, {
+      level = Rarity.level[rarity] or 1,
+      rarity = rarity,
+    })
     for _, u in ipairs(fresh) do
       local placed = Game.deployFresh(u, { overCap = true })
       if placed then
@@ -700,32 +886,41 @@ function Game.resolveSpin()
       end
     end
   end
-  Game.lastPayout = total
+  Game.lastPayout = (reason == "spin") and total or ((Game.lastPayout or 0) + total)
   Game.gold = Game.gold + total
 
-  -- Floaters: one total near the gold counter, so winning lines stay visible.
   if total > 0 then
-    local fx = T.goldAnchor.x + 50
-    local fy = T.goldAnchor.y + 18
-    Game.addFloater("+" .. U.formatNum(total) .. " 金币", fx, fy, {1.0, 0.92, 0.40, 1})
+    Game.addFloater("+" .. U.formatNum(total) .. " 金币", T.goldAnchor.x + 50, T.goldAnchor.y + 18, {1.0, 0.92, 0.40, 1})
   end
 
-  local isBig = (total >= 320) or (#wins >= 3) or (total >= 200 and #wins >= 2)
-  for _, w in ipairs(wins) do
+  local isBig = (total >= 320) or (#freshWins >= 3) or (total >= 200 and #freshWins >= 2)
+  for _, w in ipairs(freshWins) do
     if w.symbol == "joker" or w.symbol == "duelist" then isBig = true end
   end
+  if best == "legend" or best == "rare" then isBig = true end
 
-  if #wins > 0 then
+  if #freshWins > 0 then
     Game.phase = "celebrating"
     Game.flashT = 0
-    if isBig then
-      Game.shake = 10
+    Game.prizeTier = best
+    Game.prizeText = (best == "legend" and "传说")
+      or (best == "rare" and "稀有")
+      or (best == "fine" and "精锐")
+      or "中奖"
+    Game.winFx = (best == "legend" and 2.4) or (best == "rare" and 1.8) or (best == "fine" and 1.35) or 1.05
+    Game.prizeLife = Game.winFx
+    local head = (reason == "nudge") and "微调中奖 " or "中奖 "
+    if isBig and reason ~= "nudge" then
+      Game.shake = (best == "legend") and 12 or 10
       Audio.play("bigwin")
-      Game.banner("大奖！共中 " .. #wins .. " 线，+" .. U.formatNum(total) .. " 金币", "gold", 2.6)
+      Game.banner("大奖！共中 " .. #freshWins .. " 线，+" .. U.formatNum(total) .. " 金币", "gold", 2.6)
     else
-      Game.shake = 4
+      Game.shake = (best == "legend") and 8 or 4
       Audio.play("win")
-      Game.banner("中奖 " .. #wins .. " 线，+" .. U.formatNum(total) .. " 金币", "ok", 2.0)
+      Game.banner(head .. #freshWins .. " 线，+" .. U.formatNum(total) .. " 金币", "ok", 2.0)
+    end
+    if Game.prizeText ~= "中奖" then
+      Game.banner(Game.prizeText, "gold", Game.winFx)
     end
     if Game.cores.goldtooth and not Game.goldtoothUsedThisWave then
       Game.goldtoothUsedThisWave = true
@@ -740,8 +935,10 @@ function Game.resolveSpin()
     else
       Game.message = "共获得 " .. U.formatNum(total) .. " 金币"
     end
-  else
+  elseif reason == "spin" then
     Game.phase = "idle"
+    Game.prizeText = nil
+    Game.winFx = 0
     if Game.cores.clock then
       Game.applyClockDiscount()
       Game.banner("倒转时钟：下次消耗减半", "info", 1.8)
@@ -752,8 +949,162 @@ function Game.resolveSpin()
       Game.message = "未中奖"
     end
   end
+  return freshWins, total, isBig, best
+end
 
+function Game.grantNudges(drySpin)
+  local n = 1
+  if Game.cores and Game.cores.redial then n = n + 1 end
+  n = n + (Game.nudgeCarry or 0)
+  n = n + (Game.nudgeBank or 0)
+  Game.nudgeCarry = 0
+  Game.nudgeBank = 0
+  if drySpin and Game.cores and Game.cores.dryfill then n = n + 1 end
+  Game.nudges = n
+  local lastSpin = (Game.spinIndex or 0) >= (Game.maxSpins or 0) and (Game.freeSpins or 0) <= 0
+  Game.forceWinNudge = (drySpin and Game.cores and Game.cores.lastline and lastSpin) and true or false
+end
+
+function Game.resolveSpin()
+  if Game.upcomingGrid then
+    Game.grid = Game.upcomingGrid
+    Game.upcomingGrid = nil
+  end
+  if Game.upcomingRarity then
+    Game.cellRarity = Game.upcomingRarity
+    Game.upcomingRarity = nil
+  end
+  if not Game.cellRarity then Game.cellRarity = Game.blankRarity() end
+
+  if Game.pendingCore then
+    Game.pendingCore = nil
+    grantPityCore()
+  end
+
+  Game.awardedLines = {}
+  Game.lastPayout = 0
+  local wins = Game.evaluate(Game.grid)
+  local paid, total, isBig = Game.payWins(wins, "spin")
+  Game.grantNudges(#paid == 0)
+  if (Game.nudges or 0) > 0 then
+    Game.message = (Game.message or "") .. "  剩余微调 " .. Game.nudges .. " 次"
+  end
+  syncReels()
   return wins, total, isBig
+end
+
+function Game.canNudge()
+  if Game.mode ~= "recruit" then return false, "现在不能微调" end
+  if Game.phase == "spinning" then return false, "正在转动" end
+  if (Game.nudges or 0) <= 0 then return false, "没有剩余微调" end
+  return true
+end
+
+function Game.previewNudge(col, dir)
+  if not Game.grid or col < 1 or col > 3 then return false end
+  if dir < 0 and not (Game.cores and Game.cores.bothway) then return false end
+  local steps = (Game.cores and Game.cores.twostep) and 2 or 1
+  local g = clone3(Game.grid)
+  local rar = clone3(Game.cellRarity or Game.blankRarity())
+  local cols = { col }
+  if Game.cores and Game.cores.twincol then cols[#cols + 1] = (col % 3) + 1 end
+  for _, c in ipairs(cols) do
+    Game.shiftColumn(g, rar, c, dir, steps)
+  end
+  return Game.hasUnpaidLine(g)
+end
+
+function Game.findForcedNudge()
+  local dirs = { 1 }
+  if Game.cores and Game.cores.bothway then dirs = { 1, -1 } end
+  for c = 1, 3 do
+    for _, dir in ipairs(dirs) do
+      local g = clone3(Game.grid)
+      local rar = clone3(Game.cellRarity or Game.blankRarity())
+      Game.shiftColumn(g, rar, c, dir, 1)
+      if Game.hasUnpaidLine(g) then return g, rar end
+    end
+  end
+  return nil
+end
+
+function Game.nudge(col, dir)
+  local ok, why = Game.canNudge()
+  if not ok then
+    Game.message = why or "无法微调"
+    Audio.play("error")
+    return false
+  end
+  if not col or col < 1 or col > 3 then return false end
+  dir = (dir and dir < 0) and -1 or 1
+  if dir < 0 and not (Game.cores and Game.cores.bothway) then
+    Game.message = "目前只能向下微调"
+    Audio.play("error")
+    return false
+  end
+  if not Game.cellRarity then Game.cellRarity = Game.blankRarity() end
+  Game.awardedLines = Game.awardedLines or {}
+
+  if Game.forceWinNudge then
+    local g, rar = Game.findForcedNudge()
+    if g then
+      Game.grid, Game.cellRarity = g, rar
+    else
+      for r = 1, 3 do Game.grid[r][1] = "spear" end
+    end
+    Game.forceWinNudge = false
+  else
+    local steps = (Game.cores and Game.cores.twostep) and 2 or 1
+    local cols = { col }
+    if Game.cores and Game.cores.twincol then cols[#cols + 1] = (col % 3) + 1 end
+    for _, c in ipairs(cols) do
+      Game.shiftColumn(Game.grid, Game.cellRarity, c, dir, steps)
+    end
+  end
+
+  Game.nudges = Game.nudges - 1
+  local wins = Game.evaluate(Game.grid)
+  local unpaid = {}
+  for _, w in ipairs(wins) do
+    if not Game.awardedLines[w.lineIndex] then unpaid[#unpaid + 1] = w end
+  end
+  if #unpaid == 0 then
+    if Game.cores and Game.cores.misskeep then Game.nudgeCarry = 1 end
+    Game.message = "微调没有新的连线。剩余 " .. Game.nudges .. " 次"
+    Audio.play("stop")
+    syncReels()
+    return true
+  end
+  local roll = Game._bumpRoll or love.math.random()
+  if Game.cores and Game.cores.bump and roll < 0.30 then
+    local cell = unpaid[1].cells[1]
+    local c, r = cell[1], cell[2]
+    local cur = Game.cellRarity[r][c] or "common"
+    local nxt = Rarity.bump(cur)
+    if nxt ~= cur then
+      Game.cellRarity[r][c] = nxt
+      Game.banner("拨升一阶：" .. (Rarity.name[nxt] or nxt), "core", 1.8)
+    end
+  end
+  Game.payWins(wins, "nudge")
+  Game.message = (Game.message or "") .. "  剩余微调 " .. Game.nudges .. " 次"
+  syncReels()
+  return true
+end
+
+function Game.toggleLock(col)
+  if not (Game.cores and Game.cores.lockcol) then return false end
+  if Game.mode ~= "recruit" or Game.phase == "spinning" then return false end
+  if col < 1 or col > 3 then return false end
+  if Game.lockedCol == col then
+    Game.lockedCol = nil
+    Game.message = "已解开这一列"
+  else
+    Game.lockedCol = col
+    Game.message = "已锁定第 " .. col .. " 列，本波后续转动保持不变"
+  end
+  Audio.play("click")
+  return true
 end
 
 function Game.endCelebrate()
@@ -909,6 +1260,7 @@ function Game.nextWave()
   Game.spinIndex = 0
   Game.costDiscount = 0
   Game.goldtoothUsedThisWave = false
+  Game.lockedCol = nil
   Game.mode = "recruit"
   Game.phase = "idle"
   Game.lastWins = {}
@@ -935,6 +1287,13 @@ function Game.update(dt)
   Game.time = Game.time + dt
   if Game.shake > 0 then
     Game.shake = math.max(0, Game.shake - dt * 18)
+  end
+  if (Game.winFx or 0) > 0 then
+    Game.winFx = math.max(0, Game.winFx - dt)
+  end
+  if (Game.prizeLife or 0) > 0 then
+    Game.prizeLife = math.max(0, Game.prizeLife - dt)
+    if Game.prizeLife <= 0 then Game.prizeText = nil end
   end
   if Game.mode == "battle" then
     Battle.update(dt)

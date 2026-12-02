@@ -197,7 +197,63 @@ function UI.update(dt)
   end
 end
 
+local function px(x, y, w, h)
+  love.graphics.rectangle("fill", math.floor(x), math.floor(y), math.floor(w), math.floor(h))
+end
+
+local function drawPixelButton(rect, label, kind, enabled, sub)
+  local mx, my = love.mouse.getPosition()
+  local hover = enabled and U.hit(mx, my, rect)
+  local pressed = hover and love.mouse.isDown(1)
+  local oy = pressed and 2 or 0
+  local body, face, edge
+  if kind == "fight" then
+    body = enabled and {0.62, 0.16, 0.12, 1} or {0.28, 0.14, 0.12, 1}
+    face = enabled and {0.86, 0.28, 0.18, 1} or {0.36, 0.18, 0.16, 1}
+    edge = enabled and {1, 0.72, 0.32, 1} or {0.45, 0.32, 0.22, 1}
+  else
+    body = enabled and {0.72, 0.38, 0.08, 1} or {0.32, 0.22, 0.12, 1}
+    face = enabled and {0.95, 0.68, 0.16, 1} or {0.42, 0.30, 0.16, 1}
+    edge = enabled and {1, 0.9, 0.45, 1} or {0.5, 0.38, 0.2, 1}
+  end
+  if hover and enabled then
+    face = {face[1] + 0.05, face[2] + 0.05, face[3], 1}
+  end
+  love.graphics.setColor(0, 0, 0, 0.4)
+  px(rect.x + 4, rect.y + 4, rect.w, rect.h)
+  love.graphics.setColor(edge)
+  px(rect.x, rect.y + oy, rect.w, rect.h)
+  love.graphics.setColor(body)
+  px(rect.x + 4, rect.y + oy + 4, rect.w - 8, rect.h - 8)
+  love.graphics.setColor(face)
+  px(rect.x + 8, rect.y + oy + 8, rect.w - 16, rect.h * 0.42)
+  local t = Game.time or 0
+  for i = 0, 4 do
+    local on = math.floor(t * 4 + i) % 3 == 0
+    love.graphics.setColor(on and edge or body)
+    px(rect.x + 10 + i * ((rect.w - 28) / 4), rect.y + oy + rect.h - 12, 6, 6)
+  end
+  love.graphics.setFont(Fonts.button)
+  love.graphics.setColor(enabled and {0.18, 0.07, 0.02, 1} or {0.4, 0.32, 0.24, 1})
+  if kind == "fight" then
+    love.graphics.setColor(enabled and {1, 0.95, 0.88, 1} or {0.55, 0.45, 0.4, 1})
+  end
+  love.graphics.printf(label, rect.x, rect.y + oy + 10, rect.w, "center")
+  if sub and sub ~= "" then
+    love.graphics.setFont(Fonts.tiny)
+    love.graphics.setColor(enabled and {0.25, 0.1, 0.03, 1} or {0.45, 0.38, 0.3, 1})
+    if kind == "fight" then
+      love.graphics.setColor(enabled and {1, 0.86, 0.7, 1} or {0.5, 0.4, 0.36, 1})
+    end
+    love.graphics.printf(sub, rect.x, rect.y + oy + 32, rect.w, "center")
+  end
+end
+
 local function drawButton(rect, label, kind, enabled, sub)
+  if kind == "spin" or kind == "fight" then
+    drawPixelButton(rect, label, kind, enabled, sub)
+    return
+  end
   local mx, my = love.mouse.getPosition()
   local hover = enabled and U.hit(mx, my, rect)
   local pressed = hover and love.mouse.isDown(1)
@@ -747,6 +803,7 @@ function UI.drawStatPanel()
   local hp = math.max(0, math.floor((u.hp or 0) + 0.5))
   local maxHp = math.max(1, math.floor((u.maxHp or 1) + 0.5))
   local rows = {
+    {"稀有", (require "src.rarity").name[u.rarity or "common"] or "普通"},
     {"等级", Units.levelLabel(u) .. "    " .. Units.starText(u.star)},
     {"生命", hp .. " / " .. maxHp},
     {"攻击", tostring(math.floor((u.atk or 0) + 0.5))},
@@ -1065,22 +1122,19 @@ function UI.drawCoreDetail()
 
   local owned = {}
   for _, id in ipairs(Game.CORE_ORDER) do
-    if Game.cores[id] then owned[#owned + 1] = id end
+    if Game.cores[id] then owned[id] = true end
   end
+  local list = Game.CORE_ORDER
 
   love.graphics.setColor(0, 0, 0, 0.62)
   love.graphics.rectangle("fill", 0, 0, T.W, T.H)
 
-  local cols = (#owned > 1) and 2 or 1
-  local rows = math.max(1, math.ceil(#owned / cols))
-  local cellW, cellH = 330, 96
-  local w = (cols == 1 and #owned == 0) and 560 or (cols * cellW + 48)
-  local h
-  if #owned == 0 then
-    h = 250
-  else
-    h = 88 + rows * cellH + 56
-  end
+  local cols = 3
+  local rows = math.max(1, math.ceil(#list / cols))
+  local cellW, cellH = 420, 78
+  local w = cols * cellW + 36
+  local h = 96 + rows * cellH
+  if h > T.H - 24 then h = T.H - 24 end
   local x = math.floor((T.W - w) * 0.5)
   local y = math.floor((T.H - h) * 0.5)
   UI.coreDetail = { x = x, y = y, w = w, h = h }
@@ -1109,41 +1163,36 @@ function UI.drawCoreDetail()
   love.graphics.setColor(T.cream)
   love.graphics.printf("关闭", cb.x, cb.y + 7, cb.w, "center")
 
-  if #owned == 0 then
-    love.graphics.setFont(Fonts.body)
-    love.graphics.setColor(T.cream)
-    love.graphics.printf("尚未获得核心。", x + 36, y + 78, w - 72, "center")
-    love.graphics.setFont(Fonts.small)
-    love.graphics.setColor(T.muted)
-    love.graphics.printf("每关打完第 3、第 6、第 9 波，可以从三个核心里选一个。", x + 28, y + 118, w - 56, "center")
-    love.graphics.printf("选中的会留在右上角。点那一块，可以再看效果。", x + 28, y + 146, w - 56, "center")
-    return
-  end
-
   love.graphics.setFont(Fonts.tiny)
   love.graphics.setColor(T.muted)
-  love.graphics.printf("已经拿到的核心。点空白处或「关闭」收起。", x + 24, y + 58, w - 48, "center")
+  local hint = "每关打完第 3、第 6、第 9 波，从三个里选一个。点空白处或「关闭」收起。"
+  if not next(owned) then
+    hint = "尚未获得核心。" .. hint
+  end
+  love.graphics.printf(hint, x + 24, y + 58, w - 120, "left")
 
-  for i, id in ipairs(owned) do
+  for i, id in ipairs(list) do
     local def = Game.coreDef(id) or { name = id, desc = "" }
     local col = (i - 1) % cols
     local row = math.floor((i - 1) / cols)
-    local cx = x + 24 + col * cellW
-    local cy = y + 80 + row * cellH
-    love.graphics.setColor(0.06, 0.07, 0.10, 1)
-    U.rr("fill", cx, cy, cellW - 16, cellH - 10, 8)
-    Sprites.drawCoreIcon(id, cx + 10, cy + 14, 48)
-    love.graphics.setFont(Fonts.bodyB)
-    love.graphics.setColor(T.goldLight)
-    love.graphics.print(def.name or id, cx + 68, cy + 10)
-    love.graphics.setFont(Fonts.small)
-    love.graphics.setColor(T.cream)
-    local wrapped = wrapLines(Fonts.small, def.desc or "", cellW - 96)
-    local ty = cy + 36
+    local cx = x + 16 + col * cellW
+    local cy = y + 84 + row * cellH
+    if cy + cellH > y + h - 8 then break end
+    local have = owned[id]
+    love.graphics.setColor(have and {0.16, 0.12, 0.05, 1} or {0.06, 0.07, 0.10, 1})
+    U.rr("fill", cx, cy, cellW - 12, cellH - 8, 8)
+    Sprites.drawCoreIcon(id, cx + 8, cy + 12, 32)
+    love.graphics.setFont(Fonts.smallB)
+    love.graphics.setColor(have and T.goldLight or T.muted)
+    love.graphics.print((def.name or id) .. (have and "" or "  未获得"), cx + 48, cy + 8)
+    love.graphics.setFont(Fonts.tiny)
+    love.graphics.setColor(have and T.cream or T.dim)
+    local wrapped = wrapLines(Fonts.tiny, def.desc or "", cellW - 72)
+    local ty = cy + 28
     for _, line in ipairs(wrapped) do
-      if ty > cy + cellH - 18 then break end
-      love.graphics.print(line, cx + 68, ty)
-      ty = ty + 18
+      if ty > cy + cellH - 16 then break end
+      love.graphics.print(line, cx + 48, ty)
+      ty = ty + 14
     end
   end
 end
@@ -1502,6 +1551,16 @@ function UI.click(x, y)
   end
   if Game.mode == "battle" then
     return "consume"
+  end
+  local reelHit = Reels.hitAt(x, y)
+  if reelHit and Game.mode == "recruit" and Game.phase ~= "spinning" then
+    if reelHit.kind == "nudge" then
+      Game.nudge(reelHit.col, reelHit.dir)
+      return "consume"
+    elseif reelHit.kind == "lock" then
+      Game.toggleLock(reelHit.col)
+      return "consume"
+    end
   end
   if Game.phase == "celebrating" then
     Game.endCelebrate()

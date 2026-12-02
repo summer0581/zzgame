@@ -1,6 +1,7 @@
 local Symbols = require "src.symbols"
 local T = require "src.theme"
 local Imprints = require "src.imprints"
+local Rarity = require "src.rarity"
 
 local Units = {}
 
@@ -68,14 +69,15 @@ function Units.stackKey(u)
     local p = u.awakenPicks and u.awakenPicks[i]
     picks[i] = p and p.id or "-"
   end
-  return string.format("%s|%d|%d|%s|%d|%s|%s",
+  return string.format("%s|%d|%d|%s|%d|%s|%s|%s",
     u.symbol or "?",
     u.level or 1,
     u.classTier or 0,
     u.classId or "-",
     u.awakenTier or 0,
     impKey,
-    table.concat(picks, ","))
+    table.concat(picks, ","),
+    u.rarity or "common")
 end
 
 function Units.syncDerived(u)
@@ -200,14 +202,17 @@ function Units.applyStats(u, opts)
   if opts.keepRatio and u.maxHp and u.maxHp > 0 and u.hp then
     ratio = u.hp / u.maxHp
   end
-  u.maxHp = s.hp
+  local mul = Rarity.stat[u.rarity or "common"] or 1
+  local maxHp = math.max(1, math.floor(s.hp * mul + 0.5))
+  local atk = math.max(1, math.floor(s.atk * mul + 0.5))
+  u.maxHp = maxHp
   if opts.fill or not u.hp then
-    u.hp = s.hp
+    u.hp = maxHp
   else
-    u.hp = math.max(1, math.floor(s.hp * ratio + 0.5))
+    u.hp = math.max(1, math.floor(maxHp * ratio + 0.5))
     if u.hp > u.maxHp then u.hp = u.maxHp end
   end
-  u.atk = s.atk
+  u.atk = atk
   u.period = s.period
   u.range = s.range
   u.aoe = s.aoe
@@ -288,7 +293,9 @@ function Units.newRecord(symbol, opts)
     awakenTier = awakenTier or 0,
     awakenPicks = picks,
     imprint = imprint,
+    rarity = opts.rarity or "common",
   }
+  if not Rarity.name[u.rarity] then u.rarity = "common" end
   Units.applyStats(u, { fill = true })
   if opts.hp then
     u.hp = math.max(1, math.min(u.maxHp, opts.hp))
@@ -304,6 +311,7 @@ function Units.copyRecord(u)
     awakenTier = u.awakenTier,
     awakenPicks = u.awakenPicks,
     imprint = u.imprint,
+    rarity = u.rarity,
     hp = u.hp,
   })
 end
