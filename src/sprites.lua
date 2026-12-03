@@ -415,38 +415,56 @@ local function currentQuad(kind, anim, animT, facing)
 end
 
 local GLOW = {
-  fine = { rim = {0.55, 0.86, 1.00}, outer = {0.18, 0.48, 1.00} },
-  rare = { rim = {0.86, 0.52, 1.00}, outer = {0.52, 0.16, 0.98} },
-  legend = { rim = {1.00, 0.58, 0.12}, outer = {1.00, 0.34, 0.02} },
+  fine = { rim = {0.62, 0.90, 1.00}, outer = {0.22, 0.55, 1.00} },
+  rare = { rim = {0.90, 0.58, 1.00}, outer = {0.58, 0.18, 1.00} },
+  legend = { rim = {1.00, 0.70, 0.22}, outer = {1.00, 0.42, 0.04} },
 }
 
-local GLOW_DIRS = {
-  {1, 0}, {-1, 0}, {0, 1}, {0, -1},
-  {1, 1}, {-1, 1}, {1, -1}, {-1, -1},
+local function glowRing(radius, count)
+  local pts, seen = {}, {}
+  for i = 0, count - 1 do
+    local a = (i / count) * math.pi * 2
+    local x = math.floor(math.cos(a) * radius + 0.5)
+    local y = math.floor(math.sin(a) * radius + 0.5)
+    if x ~= 0 or y ~= 0 then
+      local key = x .. "," .. y
+      if not seen[key] then
+        seen[key] = true
+        pts[#pts + 1] = {x, y}
+      end
+    end
+  end
+  return pts
+end
+
+-- Outer rings bloom farther; the last ring is the bright rim on the edge.
+-- Radii are in screen pixels at draw scale 2, then scaled with the sprite.
+local GLOW_RINGS = {
+  { pts = glowRing(9, 16), a = 0.34, mode = "add", outer = true },
+  { pts = glowRing(6, 12), a = 0.50, mode = "add", outer = true },
+  { pts = glowRing(3, 8), a = 0.72, mode = "add", outer = true },
+  { pts = glowRing(1, 8), a = 1.00, mode = "alpha", outer = false },
 }
 
--- Colored rim that follows this frame's opaque pixels. Offsets are screen
--- pixels, so the light stays on the drawn silhouette, weapons included.
+-- Colored light that follows this frame's opaque pixels, weapons included.
 function Sprites.drawSilhouetteGlow(img, quad, dx, dy, sx, sy, ox, oy, rarity, alpha, time)
   local g = GLOW[rarity]
   if not g or not img or not quad then return end
   alpha = alpha or 1
-  local pulse = 0.88 + 0.12 * math.sin((time or 0) * 3.2)
-  local function stamp(dist, col, a, mode)
-    love.graphics.setBlendMode(mode, "alphamultiply")
-    love.graphics.setColor(col[1], col[2], col[3], a * alpha * pulse)
-    for i = 1, #GLOW_DIRS do
-      local d = GLOW_DIRS[i]
-      if dist > 1 and (d[1] ~= 0 and d[2] ~= 0) and dist >= 3 then
-        -- Far diagonal steps square the halo. Keep the outer ring rounder.
-      else
-        love.graphics.draw(img, quad, dx + d[1] * dist, dy + d[2] * dist, 0, sx, sy, ox, oy)
-      end
+  local pulse = 0.92 + 0.08 * math.sin((time or 0) * 2.6)
+  local mul = math.max(1, (sy or 2) / 2)
+  for i = 1, #GLOW_RINGS do
+    local ring = GLOW_RINGS[i]
+    local col = ring.outer and g.outer or g.rim
+    love.graphics.setBlendMode(ring.mode, "alphamultiply")
+    love.graphics.setColor(col[1], col[2], col[3], ring.a * alpha * pulse)
+    for j = 1, #ring.pts do
+      local p = ring.pts[j]
+      local oxp = math.floor(p[1] * mul + 0.5)
+      local oyp = math.floor(p[2] * mul + 0.5)
+      love.graphics.draw(img, quad, dx + oxp, dy + oyp, 0, sx, sy, ox, oy)
     end
   end
-  stamp(3, g.outer, 0.28, "add")
-  stamp(2, g.outer, 0.40, "add")
-  stamp(1, g.rim, 0.92, "alpha")
   love.graphics.setBlendMode("alpha")
 end
 

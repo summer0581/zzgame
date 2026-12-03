@@ -153,6 +153,10 @@ function Demo.detect(argv)
       Demo.shotsV184 = true
       return true
     end
+    if a == "--shots-v185" then
+      Demo.shotsV185 = true
+      return true
+    end
   end
   return false
 end
@@ -357,6 +361,10 @@ function Demo.start()
     Demo.state = "v184_field"
     Demo.t = 0
     print("[demo] capturing v0.18.4 silhouette glow shots")
+  elseif Demo.shotsV185 then
+    Demo.state = "v185_field"
+    Demo.t = 0
+    print("[demo] capturing v0.18.5 brighter silhouette glow shots")
   elseif Demo.shotsV071 or Demo.shotsV072 then
     Demo.state = "v071_compare"
     Demo.t = 0
@@ -1297,10 +1305,10 @@ local function runSelftest()
     end
   end
 
-  if Version.string ~= "0.18.4" then
-    fail("version should be 0.18.4, got " .. tostring(Version.string))
+  if Version.string ~= "0.18.5" then
+    fail("version should be 0.18.5, got " .. tostring(Version.string))
   else
-    ok("version string is 0.18.4")
+    ok("version string is 0.18.5")
   end
   do
     local function ends(r)
@@ -4505,6 +4513,42 @@ local function updateV170(dt)
   end
 end
 
+local function updateV185(dt)
+  Demo.t = Demo.t + dt
+  local s = Demo.state
+  if s == "v185_field" and Demo.t >= 0.15 then
+    Game.reset()
+    Game.gold = 8000
+    Game.mode = "recruit"
+    Game.phase = "idle"
+    Battle.resetRun()
+    Battle.prepare(1)
+    local y = T.road.y + T.road.h * 0.62
+    local specs = {
+      {"spear", "common", 1},
+      {"bow", "fine", 2},
+      {"mage", "rare", 3},
+      {"cavalry", "legend", 5},
+    }
+    local x0 = T.deploy.x + 70
+    for i, spec in ipairs(specs) do
+      local u = Game.recruit(spec[1], 1, { level = spec[3], rarity = spec[2] })[1]
+      Battle.placeAt(u, x0 + (i - 1) * 150, y)
+    end
+    Game.message = ""
+    Demo.state = "v185_field_shot"
+    Demo.t = 0
+  elseif s == "v185_field_shot" and Demo.t >= 0.35 then
+    Demo.request("v185-field.png")
+    Demo.state = "v185_done"
+    Demo.t = 0
+  elseif s == "v185_done" and Demo.t >= 0.2 and not Demo.pending then
+    Demo.done = true
+    print("[demo] v0.18.5 glow shots done")
+    love.event.quit()
+  end
+end
+
 local function updateV184(dt)
   Demo.t = Demo.t + dt
   local s = Demo.state
@@ -4798,6 +4842,10 @@ end
 
 function Demo.update(dt)
   if not Demo.enabled or Demo.done then return end
+  if Demo.shotsV185 then
+    updateV185(dt)
+    return
+  end
   if Demo.shotsV184 then
     updateV184(dt)
     return
