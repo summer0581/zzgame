@@ -4,7 +4,7 @@ local Rarity = {}
 Rarity.order = { "common", "fine", "rare", "legend" }
 Rarity.name = {
   common = "普通",
-  fine = "精锐",
+  fine = "高级",
   rare = "稀有",
   legend = "传说",
 }
@@ -38,6 +38,16 @@ end
 function Rarity.total(cores)
   local w = Rarity.weights(cores)
   return w.common + w.fine + w.rare + w.legend, w
+end
+
+function Rarity.rateLines(cores)
+  local total, w = Rarity.total(cores)
+  local lines = {}
+  for _, id in ipairs(Rarity.order) do
+    local pct = math.floor(w[id] / total * 100 + 0.5)
+    lines[#lines + 1] = Rarity.name[id] .. "  " .. pct .. "%"
+  end
+  return lines
 end
 
 function Rarity.roll(cores, rng)

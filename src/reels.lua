@@ -4,7 +4,6 @@ local Symbols = require "src.symbols"
 local Audio = require "src.audio"
 local Game = require "src.game"
 local Fonts = require "src.fonts"
-local Rarity = require "src.rarity"
 
 local Reels = {}
 Reels.cabinet = "gold-orange"
@@ -195,6 +194,18 @@ function Reels.drawCabinet()
   love.graphics.setFont(Fonts.tiny)
   love.graphics.setColor(0.28, 0.10, 0.02, 1)
   love.graphics.printf("转运", x, y + 4, w, "center")
+  local bx, by, bw, bh = x + w - 40, y + 1, 22, 16
+  Reels.book = { x = bx, y = by, w = bw, h = bh }
+  love.graphics.setColor(0.45, 0.24, 0.08, 1)
+  px(bx, by + 1, bw, bh - 1)
+  love.graphics.setColor(0.98, 0.92, 0.72, 1)
+  px(bx + 2, by + 3, 8, bh - 5)
+  px(bx + 12, by + 3, 8, bh - 5)
+  love.graphics.setColor(0.72, 0.18, 0.16, 1)
+  px(bx + 10, by + 2, 2, bh - 3)
+  love.graphics.setColor(1, 0.86, 0.35, 1)
+  px(bx + 4, by + 5, 4, 2)
+  px(bx + 14, by + 5, 4, 2)
 
   local boost = (Game.winFx or 0) > 0.05 or Game.phase == "celebrating"
   local topBulbY = y + 20
@@ -221,24 +232,7 @@ function Reels.drawCabinet()
   px(T.gridX + T.gridW + 4, T.gridY - 8, 4, T.gridH + 16)
 end
 
-function Reels.drawRarityFrame(x, y, size, id)
-  id = id or "common"
-  local c = Rarity.color[id] or Rarity.color.common
-  if id == "common" then
-    love.graphics.setColor(0.55, 0.40, 0.16, 0.85)
-    love.graphics.setLineWidth(2)
-  else
-    love.graphics.setColor(c[1], c[2], c[3], 1)
-    love.graphics.setLineWidth(id == "legend" and 4 or 3)
-  end
-  love.graphics.rectangle("line", math.floor(x) + 1, math.floor(y) + 1, size - 2, size - 2)
-  if id == "legend" then
-    local a = 0.35 + 0.35 * math.sin((Game.time or 0) * 5)
-    love.graphics.setColor(1, 0.92, 0.45, a)
-    love.graphics.rectangle("line", math.floor(x) + 6, math.floor(y) + 6, size - 12, size - 12)
-  end
-  love.graphics.setLineWidth(1)
-end
+Reels.showCellRarity = false
 
 function Reels.rebuildHits()
   Reels.hits = {}
@@ -438,13 +432,6 @@ function Reels.draw()
           end
         end
         drawOneTile(symbols[i], x, y, T.cell, 1, highlight, blur)
-        if (col.state == "stopped" or not Reels.active) and blur < 0.2 then
-          local row = i - (#symbols - ROWS)
-          if row >= 1 and row <= 3 then
-            local rid = Game.cellRarity and Game.cellRarity[row] and Game.cellRarity[row][c]
-            Reels.drawRarityFrame(x, y, T.cell, rid or "common")
-          end
-        end
       end
     end
     love.graphics.setScissor()

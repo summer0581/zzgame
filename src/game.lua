@@ -101,7 +101,7 @@ Game.CORE_DEFS = {
   },
   finedrum = {
     id = "finedrum", short = "精锐", name = "精锐鼓",
-    desc = "精锐的权重从 20 提到 32，普通相应减少。",
+    desc = "高级的权重从 20 提到 32，普通相应减少。",
   },
   purple = {
     id = "purple", short = "紫纹", name = "紫纹转轮",
@@ -113,7 +113,7 @@ Game.CORE_DEFS = {
   },
   bump = {
     id = "bump", short = "拨升", name = "拨升一阶",
-    desc = "微调若招到士兵，有三成机会把那条新线上的一格稀有度提升一档。",
+    desc = "微调若招到士兵，有三成机会把这名士兵的品质提升一档。",
   },
 }
 Game.CORE_ORDER = {
@@ -770,11 +770,7 @@ function Game.beginSpin(opts)
       if Game.grid[r] then result[r][c] = Game.grid[r][c] end
     end
   end
-  if opts.forcedRarity then
-    Game.upcomingRarity = clone3(opts.forcedRarity)
-  else
-    Game.upcomingRarity = Game.rollRarityGrid(Game.lockedCol)
-  end
+  Game.upcomingRarity = nil
   Game.upcomingGrid = result
   Game.phase = "spinning"
   Game.lastWins = {}
@@ -841,9 +837,28 @@ function Game.commitRarity(best)
   return best
 end
 
+function Game.cellSig(grid, cells)
+  grid = grid or Game.grid
+  local parts = {}
+  for i = 1, #cells do
+    local c = cells[i]
+    parts[i] = (grid[c[2]] and grid[c[2]][c[1]]) or "?"
+  end
+  return table.concat(parts, "|")
+end
+
+-- A payline pays again when its three symbols changed, so a wild nudged
+-- onto an already-paid line still counts as a new win.
+function Game.lineIsNew(w, grid)
+  local prev = Game.awardedLines and Game.awardedLines[w.lineIndex]
+  if not prev then return true end
+  if prev == true then return false end
+  return prev ~= Game.cellSig(grid, w.cells)
+end
+
 function Game.hasUnpaidLine(grid)
   for _, w in ipairs(Game.evaluate(grid)) do
-    if not (Game.awardedLines and Game.awardedLines[w.lineIndex]) then
+    if Game.lineIsNew(w, grid) then
       return true
     end
   end
@@ -854,9 +869,9 @@ function Game.payWins(wins, reason)
   Game.awardedLines = Game.awardedLines or {}
   local freshWins = {}
   for _, w in ipairs(wins or {}) do
-    if not Game.awardedLines[w.lineIndex] then
+    if Game.lineIsNew(w, Game.grid) then
       freshWins[#freshWins + 1] = w
-      Game.awardedLines[w.lineIndex] = true
+      Game.awardedLines[w.lineIndex] = Game.cellSig(Game.grid, w.cells)
     end
   end
   Game.lastWins = freshWins
@@ -865,7 +880,20 @@ function Game.payWins(wins, reason)
   local best = "common"
   for _, w in ipairs(freshWins) do
     total = total + w.payout
-    local rarity = Game.commitRarity(Game.bestCellRarity(w.cells))
+    local rolled = Rarity.roll(Game.cores, Game._rarityRng)
+    local bumped = false
+    if reason == "nudge" and Game.cores and Game.cores.bump then
+      local roll = Game._bumpRoll or love.math.random()
+      local nxt = Rarity.bump(rolled)
+      if roll < 0.30 and nxt ~= rolled then
+        rolled = nxt
+        bumped = true
+      end
+    end
+    local rarity = Game.commitRarity(rolled)
+    if bumped and rarity ~= "common" then
+      Game.banner("拨升一阶：" .. (Rarity.name[rarity] or rarity), "core", 1.8)
+    end
     best = Rarity.higher(best, rarity)
     local fresh = Game.recruit(w.symbol, 1, {
       level = Rarity.level[rarity] or 1,
@@ -898,10 +926,7 @@ function Game.payWins(wins, reason)
     Game.phase = "celebrating"
     Game.flashT = 0
     Game.prizeTier = best
-    Game.prizeText = (best == "legend" and "传说")
-      or (best == "rare" and "稀有")
-      or (best == "fine" and "精锐")
-      or "中奖"
+    Game.prizeText = (best == "common" and "中奖") or (Rarity.name[best] or "中奖")
     Game.winFx = (best == "legend" and 2.4) or (best == "rare" and 1.8) or (best == "fine" and 1.35) or 1.05
     Game.prizeLife = Game.winFx
     local head = (reason == "nudge") and "微调中奖 " or "中奖 "
@@ -1063,7 +1088,7 @@ function Game.nudge(col, dir)
   local wins = Game.evaluate(Game.grid)
   local unpaid = {}
   for _, w in ipairs(wins) do
-    if not Game.awardedLines[w.lineIndex] then unpaid[#unpaid + 1] = w end
+    if Game.lineIsNew(w, Game.grid) then unpaid[#unpaid + 1] = w end
   end
   if #unpaid == 0 then
     if Game.cores and Game.cores.misskeep then Game.nudgeCarry = 1 end
@@ -1071,17 +1096,6 @@ function Game.nudge(col, dir)
     Audio.play("stop")
     syncReels()
     return true
-  end
-  local roll = Game._bumpRoll or love.math.random()
-  if Game.cores and Game.cores.bump and roll < 0.30 then
-    local cell = unpaid[1].cells[1]
-    local c, r = cell[1], cell[2]
-    local cur = Game.cellRarity[r][c] or "common"
-    local nxt = Rarity.bump(cur)
-    if nxt ~= cur then
-      Game.cellRarity[r][c] = nxt
-      Game.banner("拨升一阶：" .. (Rarity.name[nxt] or nxt), "core", 1.8)
-    end
   end
   Game.payWins(wins, "nudge")
   Game.message = (Game.message or "") .. "  本波剩余微调 " .. Game.nudges .. " 次"
