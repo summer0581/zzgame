@@ -3,10 +3,12 @@ Source is a trademark of Adobe in the United States and/or other countries.
 Noto is a trademark of Google LLC.
 
 The font files PrototypeCJK-Regular.ttf and PrototypeCJK-Bold.ttf in this
-directory are subsets derived from Noto Sans CJK SC. Because this is a
-Modified Version of the original Font Software, they are not distributed
-under the reserved font name "Noto". They remain licensed under the SIL
-Open Font License, Version 1.1, reproduced below.
+directory are subsets derived from Noto Sans CJK SC (Sans 2.004). Because
+this is a Modified Version of the original Font Software, they are not
+distributed under the reserved font name "Noto" or "Source". The family
+name in the files is Prototype CJK. They remain licensed under the SIL
+Open Font License, Version 1.1, reproduced below. The subset includes the
+characters used by this game's Chinese interface.
 
 This Font Software is licensed under the SIL Open Font License,
 Version 1.1.

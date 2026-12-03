@@ -12,6 +12,8 @@ local Version = require "src.version"
 local Stage   = require "src.stage"
 local utf8    = require "utf8"
 local Updater = require "src.updater"
+local Scale = require "src.scale"
+local Rarity = require "src.rarity"
 
 local UI = {}
 
@@ -1335,6 +1337,34 @@ function UI.drawMergeOffer()
   love.graphics.printf("取消", cb.x, cb.y + 8, cb.w, "center")
 end
 
+function UI.drawRateTip()
+  local book = Reels.book
+  if not book then return end
+  local mx, my = Scale.toLogical(love.mouse.getPosition())
+  local over = UI.forceRateBook or (mx >= book.x and my >= book.y and mx <= book.x + book.w and my <= book.y + book.h)
+  if not over then return end
+  local lines = Rarity.rateLines(Game.cores)
+  local w, h = 168, 28 + #lines * 22
+  local x = book.x + book.w + 8
+  local y = book.y
+  if x + w > T.W - 8 then x = book.x - w - 8 end
+  love.graphics.setColor(0.08, 0.06, 0.04, 0.96)
+  love.graphics.rectangle("fill", x, y, w, h)
+  love.graphics.setColor(1, 0.82, 0.28, 1)
+  love.graphics.setLineWidth(2)
+  love.graphics.rectangle("line", x, y, w, h)
+  love.graphics.setFont(Fonts.tiny)
+  love.graphics.setColor(1, 0.9, 0.55, 1)
+  love.graphics.print("抽奖比率", x + 10, y + 6)
+  love.graphics.setFont(Fonts.smallB)
+  local ty = y + 24
+  for _, line in ipairs(lines) do
+    love.graphics.setColor(0.96, 0.93, 0.84, 1)
+    love.graphics.print(line, x + 12, ty)
+    ty = ty + 22
+  end
+end
+
 function UI.draw()
   UI.drawBackground()
   UI.drawTopBar()
@@ -1354,6 +1384,7 @@ function UI.draw()
   UI.drawCodex()
   UI.drawCoreDetail()
   UI.drawUpdate()
+  UI.drawRateTip()
 end
 
 function UI.cursor()

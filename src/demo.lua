@@ -157,6 +157,14 @@ function Demo.detect(argv)
       Demo.shotsV185 = true
       return true
     end
+    if a == "--shots-v186" then
+      Demo.shotsV186 = true
+      return true
+    end
+    if a == "--shots-v187" then
+      Demo.shotsV187 = true
+      return true
+    end
   end
   return false
 end
@@ -365,6 +373,14 @@ function Demo.start()
     Demo.state = "v185_field"
     Demo.t = 0
     print("[demo] capturing v0.18.5 brighter silhouette glow shots")
+  elseif Demo.shotsV186 then
+    Demo.state = "v186_win"
+    Demo.t = 0
+    print("[demo] capturing v0.18.6 wild nudge and rate book shots")
+  elseif Demo.shotsV187 then
+    Demo.state = "v187_cores"
+    Demo.t = 0
+    print("[demo] capturing v0.18.7 core font shots")
   elseif Demo.shotsV071 or Demo.shotsV072 then
     Demo.state = "v071_compare"
     Demo.t = 0
@@ -1305,10 +1321,52 @@ local function runSelftest()
     end
   end
 
-  if Version.string ~= "0.18.5" then
-    fail("version should be 0.18.5, got " .. tostring(Version.string))
+  if Version.string ~= "0.18.7" then
+    fail("version should be 0.18.7, got " .. tostring(Version.string))
   else
-    ok("version string is 0.18.5")
+    ok("version string is 0.18.7")
+  end
+  do
+    local utf8 = require "utf8"
+    local bag = {}
+    local function addText(text)
+      if not text then return end
+      for _, cp in utf8.codes(text) do
+        if cp > 127 then bag[cp] = true end
+      end
+    end
+    local function walk(path)
+      local info = love.filesystem.getInfo(path)
+      if not info then return end
+      if info.type == "directory" then
+        for _, name in ipairs(love.filesystem.getDirectoryItems(path)) do
+          walk(path .. "/" .. name)
+        end
+      elseif path:match("%.lua$") or path:match("使用说明%.txt$") then
+        addText(love.filesystem.read(path))
+      end
+    end
+    walk("src")
+    walk("main.lua")
+    walk("使用说明.txt")
+    addText("拨积终锐超跨台橙奥鼓纹松摇森林飞晶轴轨迹质键彼暂尖端优灯丛碎映泡武弃副锥雨柱柜扬怎欢训练朝镜鞍拆东西批弄臣导嵌税担山丘陵雾黎夜晚奶油丢某蓝贴跳授互")
+    local regular = love.graphics.newFont("fonts/PrototypeCJK-Regular.ttf", 16)
+    local bold = love.graphics.newFont("fonts/PrototypeCJK-Bold.ttf", 16)
+    local missing = {}
+    for cp in pairs(bag) do
+      local ch = utf8.char(cp)
+      if not regular:hasGlyphs(ch) or not bold:hasGlyphs(ch) then
+        missing[#missing + 1] = ch
+      end
+    end
+    table.sort(missing)
+    if #missing > 0 then
+      local sample = {}
+      for i = 1, math.min(12, #missing) do sample[i] = missing[i] end
+      fail("字体缺字 " .. #missing .. " 个，例如 " .. table.concat(sample, ""))
+    else
+      ok("正文字体和粗体都覆盖了界面里的汉字")
+    end
   end
   do
     local function ends(r)
@@ -2823,8 +2881,36 @@ local function runSelftest()
     end
 
     Game.reset()
+    Game.mode = "recruit"
+    Game.phase = "idle"
+    Game.nudges = 1
+    Game.awardedLines = {}
+    Game.grid = {
+      {"mage", "spear", "joker"},
+      {"bow", "bow", "bow"},
+      {"spear", "spear", "bow"},
+    }
+    local paidBefore = Battle.fieldCount()
+    Game.payWins(Game.evaluate(), "spin")
+    local afterFirst = Battle.fieldCount()
+    if afterFirst <= paidBefore then
+      fail("弓弓弓 应该先中奖")
+    else
+      Game.phase = "idle"
+      Game.nudge(3, 1)
+      if Game.grid[2][3] ~= "joker" then
+        fail("向下拨右列后，小丑应该落到中横")
+      elseif Battle.fieldCount() <= afterFirst then
+        fail("弓弓小丑应该再中一次奖")
+      else
+        ok("把小丑拨到已中过的弓弓这一行，会再中奖")
+      end
+    end
+
+    Game.reset()
     Game.cores.bump = true
     Game._bumpRoll = 0
+    Game._rarityRng = function() return 0.001 end
     Game.phase = "idle"
     Game.mode = "recruit"
     Game.nudges = 1
@@ -2833,19 +2919,28 @@ local function runSelftest()
       {"spear", "spear", "bow"},
       {"bow", "mage", "mage"},
     }
-    Game.cellRarity = commons()
     Game.awardedLines = {}
+    local beforeN = #Battle.units
     Game.nudge(3, 1)
-    local raised = false
-    for r = 1, 3 do
-      for c = 1, 3 do
-        if Game.cellRarity[r][c] ~= "common" then raised = true end
-      end
-    end
-    if not raised then
-      fail("拨升一阶在命中时应该提升一格")
+    local newbie = Battle.units[#Battle.units]
+    Game._rarityRng = nil
+    if not newbie or newbie == (beforeN > 0 and Battle.units[beforeN] or nil) or newbie.rarity ~= "fine" then
+      fail("拨升一阶应把新兵从普通升到高级，实际 " .. tostring(newbie and newbie.rarity))
     else
-      ok("拨升一阶会提升新线上的一格")
+      ok("拨升一阶会提升新招到的士兵")
+    end
+
+    local rates = table.concat(require("src.rarity").rateLines(nil), " | ")
+    local drum = table.concat(require("src.rarity").rateLines({ finedrum = true }), " | ")
+    if Reels.showCellRarity or Reels.drawRarityFrame then
+      fail("转盘格子不该再画稀有度框")
+    elseif not rates:find("普通  72%", 1, true) or not rates:find("高级  20%", 1, true)
+        or not rates:find("稀有  7%", 1, true) or not rates:find("传说  1%", 1, true) then
+      fail("书本比率应为 72/20/7/1，实际 " .. rates)
+    elseif not drum:find("高级  32%", 1, true) then
+      fail("精锐鼓后书本应显示高级 32%，实际 " .. drum)
+    else
+      ok("品质在招兵时抽取，书本显示当前比率")
     end
 
     if Reels.cabinet ~= "gold-orange" then
@@ -4513,6 +4608,106 @@ local function updateV170(dt)
   end
 end
 
+local function updateV187(dt)
+  Demo.t = Demo.t + dt
+  local s = Demo.state
+  if s == "v187_cores" and Demo.t >= 0.15 then
+    Game.reset()
+    Game.mode = "recruit"
+    Game.phase = "idle"
+    UI.codexOpen = false
+    UI.coreDetailOpen = true
+    Game.message = ""
+    Demo.state = "v187_cores_shot"
+    Demo.t = 0
+  elseif s == "v187_cores_shot" and Demo.t >= 0.35 then
+    Demo.request("v187-cores.png")
+    Demo.state = "v187_done"
+    Demo.t = 0
+  elseif s == "v187_done" and Demo.t >= 0.2 and not Demo.pending then
+    Demo.done = true
+    print("[demo] v0.18.7 font shots done")
+    love.event.quit()
+  end
+end
+
+local function updateV186(dt)
+  Demo.t = Demo.t + dt
+  local s = Demo.state
+  if s == "v186_win" and Demo.t >= 0.1 then
+    Game.reset()
+    Game.gold = 8000
+    Game.mode = "recruit"
+    Game.phase = "idle"
+    Game.grid = {
+      {"mage", "spear", "joker"},
+      {"bow", "bow", "bow"},
+      {"spear", "spear", "bow"},
+    }
+    Reels.reset()
+    Game.payWins(Game.evaluate(), "spin")
+    Game.phase = "idle"
+    Game.nudges = 1
+    Game.nudge(3, 1)
+    Game.freezeFlash = true
+    Game.prizeLife = 6
+    Game.winFx = 1.6
+    if not Game.prizeText or Game.prizeText == "" then Game.prizeText = "中奖" end
+    Game.message = ""
+    Demo.state = "v186_win_shot"
+    Demo.t = 0
+  elseif s == "v186_win_shot" and Demo.t >= 0.3 then
+    Demo.request("v186-win.png")
+    Demo.state = "v186_book"
+    Demo.t = 0
+  elseif s == "v186_book" and Demo.t >= 0.05 then
+    Game.reset()
+    Game.phase = "idle"
+    Game.mode = "recruit"
+    Game.nudges = 0
+    Game.freezeFlash = false
+    Game.prizeText = nil
+    Game.winFx = 0
+    Game.banners = {}
+    UI.forceRateBook = true
+    Game.message = ""
+    Demo.state = "v186_book_shot"
+    Demo.t = 0
+  elseif s == "v186_book_shot" and Demo.t >= 0.3 then
+    Demo.request("v186-book.png")
+    Demo.state = "v186_glow"
+    Demo.t = 0
+  elseif s == "v186_glow" and Demo.t >= 0.05 then
+    UI.forceRateBook = false
+    Game.reset()
+    Battle.resetRun()
+    Battle.prepare(1)
+    Game.mode = "recruit"
+    Game.phase = "idle"
+    local y = T.road.y + T.road.h * 0.62
+    local specs = {
+      {"spear", "common", 1},
+      {"bow", "fine", 2},
+      {"cavalry", "legend", 5},
+    }
+    for i, spec in ipairs(specs) do
+      local u = Game.recruit(spec[1], 1, { level = spec[3], rarity = spec[2] })[1]
+      Battle.placeAt(u, T.deploy.x + 80 + (i - 1) * 180, y)
+    end
+    Game.message = ""
+    Demo.state = "v186_glow_shot"
+    Demo.t = 0
+  elseif s == "v186_glow_shot" and Demo.t >= 0.3 then
+    Demo.request("v186-glow.png")
+    Demo.state = "v186_done"
+    Demo.t = 0
+  elseif s == "v186_done" and Demo.t >= 0.2 and not Demo.pending then
+    Demo.done = true
+    print("[demo] v0.18.6 shots done")
+    love.event.quit()
+  end
+end
+
 local function updateV185(dt)
   Demo.t = Demo.t + dt
   local s = Demo.state
@@ -4842,6 +5037,14 @@ end
 
 function Demo.update(dt)
   if not Demo.enabled or Demo.done then return end
+  if Demo.shotsV187 then
+    updateV187(dt)
+    return
+  end
+  if Demo.shotsV186 then
+    updateV186(dt)
+    return
+  end
   if Demo.shotsV185 then
     updateV185(dt)
     return
