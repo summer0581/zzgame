@@ -161,6 +161,10 @@ function Demo.detect(argv)
       Demo.shotsV186 = true
       return true
     end
+    if a == "--shots-v187" then
+      Demo.shotsV187 = true
+      return true
+    end
   end
   return false
 end
@@ -373,6 +377,10 @@ function Demo.start()
     Demo.state = "v186_win"
     Demo.t = 0
     print("[demo] capturing v0.18.6 wild nudge and rate book shots")
+  elseif Demo.shotsV187 then
+    Demo.state = "v187_cores"
+    Demo.t = 0
+    print("[demo] capturing v0.18.7 core font shots")
   elseif Demo.shotsV071 or Demo.shotsV072 then
     Demo.state = "v071_compare"
     Demo.t = 0
@@ -1313,10 +1321,52 @@ local function runSelftest()
     end
   end
 
-  if Version.string ~= "0.18.6" then
-    fail("version should be 0.18.6, got " .. tostring(Version.string))
+  if Version.string ~= "0.18.7" then
+    fail("version should be 0.18.7, got " .. tostring(Version.string))
   else
-    ok("version string is 0.18.6")
+    ok("version string is 0.18.7")
+  end
+  do
+    local utf8 = require "utf8"
+    local bag = {}
+    local function addText(text)
+      if not text then return end
+      for _, cp in utf8.codes(text) do
+        if cp > 127 then bag[cp] = true end
+      end
+    end
+    local function walk(path)
+      local info = love.filesystem.getInfo(path)
+      if not info then return end
+      if info.type == "directory" then
+        for _, name in ipairs(love.filesystem.getDirectoryItems(path)) do
+          walk(path .. "/" .. name)
+        end
+      elseif path:match("%.lua$") or path:match("使用说明%.txt$") then
+        addText(love.filesystem.read(path))
+      end
+    end
+    walk("src")
+    walk("main.lua")
+    walk("使用说明.txt")
+    addText("拨积终锐超跨台橙奥鼓纹松摇森林飞晶轴轨迹质键彼暂尖端优灯丛碎映泡武弃副锥雨柱柜扬怎欢训练朝镜鞍拆东西批弄臣导嵌税担山丘陵雾黎夜晚奶油丢某蓝贴跳授互")
+    local regular = love.graphics.newFont("fonts/PrototypeCJK-Regular.ttf", 16)
+    local bold = love.graphics.newFont("fonts/PrototypeCJK-Bold.ttf", 16)
+    local missing = {}
+    for cp in pairs(bag) do
+      local ch = utf8.char(cp)
+      if not regular:hasGlyphs(ch) or not bold:hasGlyphs(ch) then
+        missing[#missing + 1] = ch
+      end
+    end
+    table.sort(missing)
+    if #missing > 0 then
+      local sample = {}
+      for i = 1, math.min(12, #missing) do sample[i] = missing[i] end
+      fail("字体缺字 " .. #missing .. " 个，例如 " .. table.concat(sample, ""))
+    else
+      ok("正文字体和粗体都覆盖了界面里的汉字")
+    end
   end
   do
     local function ends(r)
@@ -4558,6 +4608,29 @@ local function updateV170(dt)
   end
 end
 
+local function updateV187(dt)
+  Demo.t = Demo.t + dt
+  local s = Demo.state
+  if s == "v187_cores" and Demo.t >= 0.15 then
+    Game.reset()
+    Game.mode = "recruit"
+    Game.phase = "idle"
+    UI.codexOpen = false
+    UI.coreDetailOpen = true
+    Game.message = ""
+    Demo.state = "v187_cores_shot"
+    Demo.t = 0
+  elseif s == "v187_cores_shot" and Demo.t >= 0.35 then
+    Demo.request("v187-cores.png")
+    Demo.state = "v187_done"
+    Demo.t = 0
+  elseif s == "v187_done" and Demo.t >= 0.2 and not Demo.pending then
+    Demo.done = true
+    print("[demo] v0.18.7 font shots done")
+    love.event.quit()
+  end
+end
+
 local function updateV186(dt)
   Demo.t = Demo.t + dt
   local s = Demo.state
@@ -4964,6 +5037,10 @@ end
 
 function Demo.update(dt)
   if not Demo.enabled or Demo.done then return end
+  if Demo.shotsV187 then
+    updateV187(dt)
+    return
+  end
   if Demo.shotsV186 then
     updateV186(dt)
     return
